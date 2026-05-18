@@ -11,13 +11,14 @@ import ApiResponse from "../utils/apiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import axios from "axios";
 
+
 // User registration
 export const register = asyncHandler(async (req, res) => {
   const { email, firstName, lastName, password } = req.body;
 
   // Check if the user already exists
-  const existingUser = await User.findOne({ email });
-  if (existingUser) {
+  const user = await User.findOne({ email });
+  if (user) {
     throw ApiError.badRequest("User already exists");
   }
 
@@ -54,115 +55,114 @@ export const login = asyncHandler(async (req, res) => {
 
   // Generate tokens
   const accessToken = generateAccessToken(user);
-  const refreshToken = generateRefreshToken(user);
-
-  // Hash the refresh token before saving
-  const hashedRefreshToken = crypto
-    .createHash("sha256")
-    .update(refreshToken)
-    .digest("hex");
-
-  // Save the refresh token
-  const newToken = new Token({
-    user: user._id,
-    refreshToken: [{ token: hashedRefreshToken }],
-  });
-
-  await newToken.save();
+  const refreshToken = await generateRefreshToken(user);
 
   //Send refresh token as HTTP-only cookie
-  res.cookie("refreshToken", hashedRefreshToken, {
+  res.cookie("refreshToken", refreshToken, {
     httpOnly: true,
-    secure: false, // production only true
+    secure: false, 
     sameSite: "strict",
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 
-  const data = {
-    accessToken,
-    user: {
-      name: user.firstName,
-      email: user.email,
-      isAdmin: user.isAdmin,
-    },
-  };
-
   res.status(200).json(
     ApiResponse.success({
       message: "Login successful",
-      data,
+      accessToken,
+      user: {
+        name: user.firstName,
+        email: user.email,
+        isAdmin: user.isAdmin,
+      },
     }),
   );
 });
 
 export const logout = asyncHandler(async (req, res) => {
-  res.clearCookie("refreshToken");
-  res.json(ApiResponse.success(null, "Logged out"));
+  try {
+    const refreshToken = req.cookies.refreshToken;
+
+    if (refreshToken) {
+      const hashedRefreshToken = crypto
+        .createHash("sha256")
+        .update(refreshToken)
+        .digest("hex");
+
+      // Remove the refresh token from the database
+      await Token.deleteOne({ token: hashedRefreshToken });
+    }
+
+    // Clear the refresh token cookie
+    res.clearCookie("refreshToken", {
+      httpOnly: true,
+      secure: false, 
+      sameSite: "strict",
+    });
+
+    res.json(ApiResponse.success("Logged out successfully",null));
+  } catch (error) {
+    res
+      .status(500)
+      .json(ApiResponse.internal("Server error during logout", { message: error.message }));
+  }
 });
 
-export const refreshToken = asyncHandler(async (req, res) => {
-  const { refreshToken } = req.cookies;
+export const refreshTokenHandler = asyncHandler (async (req, res) => {
+  try {
+    const refreshToken  = req.cookies.refreshToken;
 
-  if (!refreshToken) {
-    throw ApiError.unauthorized("No refresh token provided");
+    if (!refreshToken) {
+      throw ApiError.notFound("No refresh token provided");
+    }
+
+    const hashedRefreshToken = crypto
+      .createHash("sha256")
+      .update(refreshToken)
+      .digest("hex");
+
+    // Find the token document that contains the hashed refresh token
+    const tokenDoc = await Token.findOne({
+      token: hashedRefreshToken,
+    });
+
+    if (!tokenDoc) {
+      throw ApiError.badRequest("Invalid refresh token");
+    }
+
+    // Verify the refresh token and find the corresponding user
+    const decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
+
+    const user = await User.findById(decoded.userId).select("-password");
+
+    if (!user) {
+      throw ApiError.notFound("User not found");
+    }
+
+    // revoke the old refresh token
+    await Token.deleteOne({ token: hashedRefreshToken });
+
+    // Generate new tokens
+    const newAccessToken = generateAccessToken(user);
+    const newRefreshToken = await generateRefreshToken(user);
+
+    // Send the new refresh token as an HTTP-only cookie
+    res.cookie("refreshToken", newRefreshToken, {
+      httpOnly: true,
+      secure: false,
+      sameSite: "strict",
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
+    res.json(
+      ApiResponse.success("Tokens refreshed successfully", {
+        accessToken: newAccessToken,
+      }),
+    );
+  } catch (error) {
+      res
+        .status(500)
+        .json(ApiResponse.internal("Server error during token refresh", { message: error.message }));
   }
-
-  const hashedRefreshToken = crypto
-    .createHash("sha256")
-    .update(refreshToken)
-    .digest("hex");
-
-  // Find the token document that contains the hashed refresh token
-  const tokenDoc = await Token.findOne({
-    "refreshToken.token": hashedRefreshToken,
-  }).populate("user");
-
-  if (!tokenDoc) {
-    return res.status(403).json({ message: "Invalid refresh token" });
-  }
-
-  // Verify the refresh token and find the corresponding user
-  const decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
-
-  const user = await User.findById(decoded.userId).select("-password");
-
-  if (!user) {
-    return res.status(404).json({ message: "User not found" });
-  }
-
-  // revoke the old refresh token
-  tokenDoc.refreshToken = tokenDoc.refreshToken.filter(
-    (t) => t.token !== hashedRefreshToken,
-  );
-
-  // Generate new tokens
-  const newAccessToken = generateAccessToken(user);
-  const newRefreshToken = generateRefreshToken(user);
-
-  // Hash the new refresh token before saving
-  const newHashedRefreshToken = crypto
-    .createHash("sha256")
-    .update(newRefreshToken)
-    .digest("hex");
-
-  // Update the refresh token in the database
-  tokenDoc.refreshToken = [{ token: newHashedRefreshToken }];
-  await tokenDoc.save();
-
-  // Send the new refresh token as an HTTP-only cookie
-  res.cookie("refreshToken", newHashedRefreshToken, {
-    httpOnly: true,
-    secure: false, // production only true
-    sameSite: "strict",
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
-
-  res.json(
-    ApiResponse.success(
-      { accessToken: newAccessToken },
-      "Token refreshed successfully",
-    ),
-  );
 });
 
 export function isAdmin(req) {

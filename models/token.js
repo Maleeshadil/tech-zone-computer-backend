@@ -1,21 +1,18 @@
 import mongoose from "mongoose";
+
 const tokenSchema = new mongoose.Schema({
-  user: {
+  userId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "User",
     required: true,
   },
-  refreshToken: [
-    {
-      token: String,
-      createdAt: {
-        type: Date,
-        default: Date.now,
-      },
-    },
-  ],
+  token: {
+    type: String,
+    required: true,
+  },
+  expiresAt: { type: Date, required: true },
 });
 
-const token = mongoose.model("token", tokenSchema);
+const Token = mongoose.model("Token", tokenSchema);
 
-export default token;
+export default Token;
