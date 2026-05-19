@@ -19,7 +19,7 @@ export const generateAccessToken = (user) => {
 export const generateRefreshToken =  async (user) => {
   const refreshToken = jwt.sign(
     {
-      id: user._id,
+      userId: user._id,
       name: user.name,
       role: user.role,
     },

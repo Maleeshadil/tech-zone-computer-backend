@@ -6,7 +6,14 @@ class ApiResponse {
       data,
     };
   }
-  
+
+  static internal(message = "Internal server error", data = null) {
+    return {
+      success: false,
+      message,
+      data,
+    };
+  }
 }
 
 export default ApiResponse;

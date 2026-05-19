@@ -2,15 +2,15 @@ import express from "express";
 import {
   login,
   register,
-  refreshTokenHandler,
-  googleAuth,
+  refresh,
+  googleLogin,
 } from "../controllers/authController.js";
 
 const authRouter = express.Router();
 
 authRouter.post("/register", register);
 authRouter.post("/login", login);
-authRouter.post("/refresh-token", refreshTokenHandler);
-authRouter.post("/google", googleAuth);
+authRouter.get("/refresh-token", refresh);
+authRouter.post("/googleLogin", googleLogin);
 
 export default authRouter;
