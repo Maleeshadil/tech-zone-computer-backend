@@ -7,6 +7,22 @@ class ApiResponse {
     };
   }
 
+  static linkExpired(code = "TOKEN_EXPIRED", message = "Reset link expired") {
+    return {
+      success: false,
+      code,
+      message,
+    };
+  }
+
+  static invalidToken(code = "INVALID_TOKEN", message = "Invalid reset link") {
+    return {
+      success: false,
+      code,
+      message,
+    };
+  }
+
   static internal(message = "Internal server error", data = null) {
     return {
       success: false,
@@ -19,19 +35,19 @@ class ApiResponse {
 export default ApiResponse;
 
 // static paginated(data, page, limit, total, message = "Success") {
-  //   const totalPages = Math.ceil(total / limit);
+//   const totalPages = Math.ceil(total / limit);
 
-  //   return {
-  //     success: true,
-  //     message,
-  //     data,
-  //     pagination: {
-  //       page: parseInt(page),
-  //       limit: parseInt(limit),
-  //       total,
-  //       totalPages,
-  //       hasNextPage: page < totalPages,
-  //       hasPrevPage: page > 1,
-  //     },
-  //   };
-  // }
+//   return {
+//     success: true,
+//     message,
+//     data,
+//     pagination: {
+//       page: parseInt(page),
+//       limit: parseInt(limit),
+//       total,
+//       totalPages,
+//       hasNextPage: page < totalPages,
+//       hasPrevPage: page > 1,
+//     },
+//   };
+// }

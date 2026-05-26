@@ -17,7 +17,7 @@ const userSchema = new mongoose.Schema({
   },
   password: {
     type: String,
-    required:true,
+    required: true,
   },
   isAdmin: {
     type: Boolean,
@@ -38,6 +38,10 @@ const userSchema = new mongoose.Schema({
     type: String,
     default: "/images/default-profile.png",
   },
+
+  resetPasswordToken: String,
+
+  resetPasswordExpire: Date,
 });
 
 // Hash password before saving

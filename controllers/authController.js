@@ -3,12 +3,15 @@ import Token from "../models/token.js";
 import {
   generateAccessToken,
   generateRefreshToken,
+  generateResetToken,
 } from "../utils/generateToken.js";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import ApiError from "../utils/apiError.js";
 import ApiResponse from "../utils/apiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import sendEmail from "../services/emailService.js";
+import resetPasswordTemplate from "../templates/resetPasswordTemplate.js";
 import axios from "axios";
 
 // User registration
@@ -111,10 +114,30 @@ export const logout = asyncHandler(async (req, res) => {
 export const refresh = asyncHandler(async (req, res) => {
   const refreshToken = req.cookies.refreshToken;
 
+  //Check cookie exists
   if (!refreshToken) {
     throw ApiError.unauthorized("No refresh token provided");
   }
 
+  //Verify JWT FIRST
+  let decoded;
+
+  try {
+    decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
+  } catch (error) {
+    // Remove invalid/expired token cookie
+    res.clearCookie("refreshToken");
+
+    // Handle expired token
+    if (error.name === "TokenExpiredError") {
+      throw ApiError.unauthorized("Refresh token expired");
+    }
+
+    // Handle invalid token
+    throw ApiError.unauthorized("Invalid refresh token");
+  }
+
+  // Hash the refresh token
   const hashedRefreshToken = crypto
     .createHash("sha256")
     .update(refreshToken)
@@ -125,31 +148,41 @@ export const refresh = asyncHandler(async (req, res) => {
     token: hashedRefreshToken,
   });
 
+  //Token not found in DB
   if (!tokenDoc) {
     throw ApiError.unauthorized("Invalid refresh token");
   }
 
-  // Verify the refresh token and find the corresponding user
-  const decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
+  // Check token expiration in DB
+  if (tokenDoc.expiresAt < new Date()) {
+    // Remove expired token from DB
+    await Token.deleteOne({
+      _id: tokenDoc._id,
+    });
 
+    res.clearCookie("refreshToken");
+
+    throw ApiError.unauthorized("Refresh token expired");
+  }
+
+  // Find user
   const user = await User.findById(decoded.userId).select("-password");
-
   if (!user) {
     throw ApiError.notFound("User not found");
   }
-
-  // revoke the old refresh token
-  await Token.deleteOne({ token: hashedRefreshToken });
 
   // Generate new tokens
   const newAccessToken = generateAccessToken(user);
   const newRefreshToken = await generateRefreshToken(user);
 
+  // revoke the old refresh token
+  await Token.deleteOne({ token: hashedRefreshToken });
+
   // Send the new refresh token as an HTTP-only cookie
   res.cookie("refreshToken", newRefreshToken, {
     httpOnly: true,
     secure: false,
-    sameSite: "strict",
+    sameSite: "lax",
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 
@@ -268,4 +301,141 @@ export const googleLogin = asyncHandler(async (req, res) => {
     console.error("Google auth error:", error.response?.data || error.message);
     throw ApiError.unauthorized("Google authentication failed");
   }
+});
+
+export const forgotPassword = asyncHandler(async (req, res) => {
+  const { email } = req.body;
+  console.log("Reset email", email);
+
+  const user = await User.findOne({ email });
+
+  if (!user) {
+    throw ApiError.notFound("User not found");
+  }
+
+  const resetToken = generateResetToken();
+
+  //hash the reset token
+  const hashToken = crypto
+    .createHash("sha256")
+    .update(resetToken)
+    .digest("hex");
+
+  //Save hashToken
+  user.resetPasswordToken = hashToken;
+
+  // Expire in 10 mins
+  user.resetPasswordExpire = Date.now() + 10 * 60 * 1000;
+
+  await user.save();
+
+  // Frontend reset URL
+  const resetUrl = `http://localhost:5173/reset-password/${resetToken}`;
+
+  console.log("Reset URL:", resetUrl);
+
+  try {
+    await sendEmail({
+      to: user.email,
+      subject: "Password Reset Request",
+      html: resetPasswordTemplate(resetUrl),
+    });
+
+    res
+      .status(200)
+      .json(ApiResponse.success({}, "Password reset link sent to your email"));
+  } catch (error) {
+    console.error("Email sending error:", error);
+
+    // Clear reset fields if email sending fails
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpire = undefined;
+
+    await user.save();
+
+    throw ApiError.internal(
+      "Failed to send password reset email: " + error.message,
+    );
+  }
+});
+
+export const resetPassword = asyncHandler(async (req, res) => {
+  const { token } = req.params;
+  const { password } = req.body;
+
+  //Hash incoming token
+  const hashToken = crypto.createHash("sha256").update(token).digest("hex");
+
+  // Find user by token only
+  const user = await User.findOne({
+    resetPasswordToken: hashToken,
+  });
+
+  // Invalid token
+  if (!user) {
+    return res
+      .status(400)
+      .json(ApiResponse.invalidToken("INVALID_TOKEN", "Invalid reset link"));
+  }
+
+  // Expired token
+  if (user.resetPasswordExpire < Date.now()) {
+    
+    // Cleanup
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpire = undefined;
+
+    await user.save();
+    return res
+      .status(400)
+      .json(ApiResponse.linkExpired("TOKEN_EXPIRED", "Reset link has expired"));
+  }
+
+  try {
+    user.password = password;
+
+    // Remove reset field
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpire = undefined;
+
+    await user.save();
+
+    res.status(200).json(ApiResponse.success({}, "Password reset successful"));
+  } catch (error) {
+    throw ApiError.internal("Failed to reset password");
+  }
+});
+
+export const verifyResetToken = asyncHandler(async (req, res) => {
+  const { token } = req.params;
+
+  // Hash incoming token
+  const hashToken = crypto.createHash("sha256").update(token).digest("hex");
+
+  // Find user
+  const user = await User.findOne({
+    resetPasswordToken: hashToken,
+  });
+
+  // Invalid token
+  if (!user) {
+    return res
+      .status(400)
+      .json(ApiResponse.invalidToken("INVALID_TOKEN", "Invalid reset link"));
+  }
+
+  // Expired token
+  if (user.resetPasswordExpire < Date.now()) {
+    // Optional cleanup
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpire = undefined;
+
+    await user.save();
+
+    return res
+      .status(400)
+      .json(ApiResponse.linkExpired("TOKEN_EXPIRED", "Reset link has expired"));
+  }
+
+  return res.status(200).json(ApiResponse.success({}, "Token valid"));
 });

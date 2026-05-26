@@ -49,3 +49,7 @@ export const generateRefreshToken =  async (user) => {
   return refreshToken;
 };
 
+export const generateResetToken = () => {
+  return crypto.randomBytes(32).toString("hex");
+};
+
