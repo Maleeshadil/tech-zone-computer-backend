@@ -19,5 +19,4 @@ authRouter.post("/forgot-password", forgotPassword);
 authRouter.put("/reset-password/:token", resetPassword);
 authRouter.get("/verify-reset-token/:token", verifyResetToken);
 
-
 export default authRouter;

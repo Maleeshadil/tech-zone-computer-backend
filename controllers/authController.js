@@ -81,34 +81,27 @@ export const login = asyncHandler(async (req, res) => {
 });
 
 export const logout = asyncHandler(async (req, res) => {
-  try {
-    const refreshToken = req.cookies.refreshToken;
+  const refreshToken = req.cookies.refreshToken;
 
-    if (refreshToken) {
-      const hashedRefreshToken = crypto
-        .createHash("sha256")
-        .update(refreshToken)
-        .digest("hex");
+  if (refreshToken) {
+    const hashedRefreshToken = crypto
+      .createHash("sha256")
+      .update(refreshToken)
+      .digest("hex");
 
-      // Remove the refresh token from the database
-      await Token.deleteOne({ token: hashedRefreshToken });
-    }
-
-    // Clear the refresh token cookie
-    res.clearCookie("refreshToken", {
-      httpOnly: true,
-      secure: false,
-      sameSite: "strict",
-    });
-
-    res.json(ApiResponse.success(null, "Logged out successfully"));
-  } catch (error) {
-    res.status(500).json(
-      ApiResponse.internal("Server error during logout", {
-        message: error.message,
-      }),
-    );
+    // Remove the refresh token from the database
+    await Token.deleteOne({ token: hashedRefreshToken });
   }
+
+  // Clear the refresh token cookie
+  res.clearCookie("refreshToken", {
+    httpOnly: true,
+    secure: false,
+    sameSite: "strict",
+    path: "/",
+  });
+
+  res.json(ApiResponse.success(null, "Logged out successfully"));
 });
 
 export const refresh = asyncHandler(async (req, res) => {
@@ -380,7 +373,6 @@ export const resetPassword = asyncHandler(async (req, res) => {
 
   // Expired token
   if (user.resetPasswordExpire < Date.now()) {
-    
     // Cleanup
     user.resetPasswordToken = undefined;
     user.resetPasswordExpire = undefined;
