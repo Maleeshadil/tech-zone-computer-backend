@@ -8,7 +8,7 @@ const authMiddleware = async (req, res, next) => {
     const authHeader = req.headers.authorization;
 
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      throw new ApiError.unauthorized("Unauthorized , Please Login Again");
+      throw ApiError.unauthorized("Unauthorized, Please Login Again");
     }
 
     const token = authHeader.split(" ")[1];
@@ -16,9 +16,9 @@ const authMiddleware = async (req, res, next) => {
 
     // Find the user associated with the token
     const user = await User.findById(decoded.id).select("-password");
-
+   
     if (!user) {
-      throw new ApiError.notFound("User not found");
+      throw ApiError.notFound("User not found");
     }
 
     // Attach user information to the request object
@@ -26,9 +26,12 @@ const authMiddleware = async (req, res, next) => {
 
     next();
   } catch (error) {
-    throw new ApiError.unauthorized(
+    if (error instanceof ApiError) {
+      return next(error);
+    }
+    next(ApiError.unauthorized(
       "Invalid or expired token, Please Login Again",
-    );
+    ));
   }
 };
 

@@ -1,22 +1,27 @@
 import express from "express";
 import {
   login,
+  logout,
   register,
   refresh,
   googleLogin,
   forgotPassword,
   resetPassword,
   verifyResetToken,
+  getUserData,
 } from "../controllers/authController.js";
+import authMiddleware from "../middlewares/authMiddleware.js";
 
 const authRouter = express.Router();
 
 authRouter.post("/register", register);
 authRouter.post("/login", login);
+authRouter.post("/logout", logout);
 authRouter.get("/refresh-token", refresh);
 authRouter.post("/googleLogin", googleLogin);
 authRouter.post("/forgot-password", forgotPassword);
 authRouter.put("/reset-password/:token", resetPassword);
 authRouter.get("/verify-reset-token/:token", verifyResetToken);
+authRouter.get("/me", authMiddleware, getUserData);
 
 export default authRouter;

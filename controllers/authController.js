@@ -104,6 +104,15 @@ export const logout = asyncHandler(async (req, res) => {
   res.json(ApiResponse.success(null, "Logged out successfully"));
 });
 
+export const getUserData = asyncHandler(async (req, res) => {
+  if (req.user == null) {
+    console.log("Current login In User :", req.user);
+    throw ApiError.unauthorized("User not authenticated");
+  } else {
+    res.json(ApiResponse.success(req.user, "User data retrieved successfully"));
+  }
+});
+
 export const refresh = asyncHandler(async (req, res) => {
   const refreshToken = req.cookies.refreshToken;
 
@@ -119,7 +128,12 @@ export const refresh = asyncHandler(async (req, res) => {
     decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
   } catch (error) {
     // Remove invalid/expired token cookie
-    res.clearCookie("refreshToken");
+    res.clearCookie("refreshToken", {
+      httpOnly: true,
+      secure: false,
+      sameSite: "strict",
+      path: "/",
+    });
 
     // Handle expired token
     if (error.name === "TokenExpiredError") {
@@ -141,8 +155,14 @@ export const refresh = asyncHandler(async (req, res) => {
     token: hashedRefreshToken,
   });
 
-  //Token not found in DB
+  //Token not found in DB — clear the stale cookie so it doesn't keep retrying
   if (!tokenDoc) {
+    res.clearCookie("refreshToken", {
+      httpOnly: true,
+      secure: false,
+      sameSite: "strict",
+      path: "/",
+    });
     throw ApiError.unauthorized("Invalid refresh token");
   }
 
@@ -175,7 +195,7 @@ export const refresh = asyncHandler(async (req, res) => {
   res.cookie("refreshToken", newRefreshToken, {
     httpOnly: true,
     secure: false,
-    sameSite: "lax",
+    sameSite: "strict",
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 
@@ -418,7 +438,7 @@ export const verifyResetToken = asyncHandler(async (req, res) => {
 
   // Expired token
   if (user.resetPasswordExpire < Date.now()) {
-    // Optional cleanup
+    // cleanup
     user.resetPasswordToken = undefined;
     user.resetPasswordExpire = undefined;
 
