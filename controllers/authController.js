@@ -74,6 +74,7 @@ export const login = asyncHandler(async (req, res) => {
         name: user.firstName,
         email: user.email,
         isAdmin: user.isAdmin,
+        image: user.image,
       },
       message: "Login successful",
     }),
@@ -105,7 +106,7 @@ export const logout = asyncHandler(async (req, res) => {
 });
 
 export const getUserData = asyncHandler(async (req, res) => {
-  if (req.user == null) {
+  if (!req.user) {
     console.log("Current login In User :", req.user);
     throw ApiError.unauthorized("User not authenticated");
   } else {
@@ -113,85 +114,30 @@ export const getUserData = asyncHandler(async (req, res) => {
   }
 });
 
-export const refresh = asyncHandler(async (req, res) => {
-  const refreshToken = req.cookies.refreshToken;
-
-  //Check cookie exists
-  if (!refreshToken) {
-    throw ApiError.unauthorized("No refresh token provided");
+export const updateUserData = asyncHandler(async (req, res) => {
+  if (!req.user) {
+    throw ApiError.unauthorized("User not authenticated");
   }
 
-  //Verify JWT FIRST
-  let decoded;
+  const { firstName, lastName, image } = req.body;
 
-  try {
-    decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
-  } catch (error) {
-    // Remove invalid/expired token cookie
-    res.clearCookie("refreshToken", {
-      httpOnly: true,
-      secure: false,
-      sameSite: "strict",
-      path: "/",
-    });
+  const updatedUser = await User.findOneAndUpdate(
+    { email: req.user.email },
+    {
+      firstName,
+      lastName,
+      image,
+    },
+    { new: true },
+  );
 
-    // Handle expired token
-    if (error.name === "TokenExpiredError") {
-      throw ApiError.unauthorized("Refresh token expired");
-    }
-
-    // Handle invalid token
-    throw ApiError.unauthorized("Invalid refresh token");
-  }
-
-  // Hash the refresh token
-  const hashedRefreshToken = crypto
-    .createHash("sha256")
-    .update(refreshToken)
-    .digest("hex");
-
-  // Find the token document that contains the hashed refresh token
-  const tokenDoc = await Token.findOne({
-    token: hashedRefreshToken,
-  });
-
-  //Token not found in DB — clear the stale cookie so it doesn't keep retrying
-  if (!tokenDoc) {
-    res.clearCookie("refreshToken", {
-      httpOnly: true,
-      secure: false,
-      sameSite: "strict",
-      path: "/",
-    });
-    throw ApiError.unauthorized("Invalid refresh token");
-  }
-
-  // Check token expiration in DB
-  if (tokenDoc.expiresAt < new Date()) {
-    // Remove expired token from DB
-    await Token.deleteOne({
-      _id: tokenDoc._id,
-    });
-
-    res.clearCookie("refreshToken");
-
-    throw ApiError.unauthorized("Refresh token expired");
-  }
-
-  // Find user
-  const user = await User.findById(decoded.userId).select("-password");
-  if (!user) {
+  if (!updatedUser) {
     throw ApiError.notFound("User not found");
   }
 
-  // Generate new tokens
-  const newAccessToken = generateAccessToken(user);
-  const newRefreshToken = await generateRefreshToken(user);
+  const newAccessToken = generateAccessToken(updatedUser);
+  const newRefreshToken = await generateRefreshToken(updatedUser);
 
-  // revoke the old refresh token
-  await Token.deleteOne({ token: hashedRefreshToken });
-
-  // Send the new refresh token as an HTTP-only cookie
   res.cookie("refreshToken", newRefreshToken, {
     httpOnly: true,
     secure: false,
@@ -199,13 +145,127 @@ export const refresh = asyncHandler(async (req, res) => {
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 
-  res.json(
+  res.status(200).json(
     ApiResponse.success({
       accessToken: newAccessToken,
+      user: {
+        name: updatedUser.firstName,
+        email: updatedUser.email,
+        isAdmin: updatedUser.isAdmin,
+        image: updatedUser.image,
+      },
+      message: "User data updated successfully",
+    }),
+  );
+});
+
+export const changePassword = asyncHandler(async (req, res) => {
+  const { password } = req.body;
+  if (!req.user) {
+    throw ApiError.unauthorized("User not authenticated");
+  } else {
+    await User.findOneAndUpdate(
+      {
+        email: req.user.email,
+      },
+      {
+        password: password,
+      },
+    );
+
+    res.ApiResponse.success(null, "Password updated successfully");
+  }
+});
+
+export const refresh = asyncHandler(async (req, res) => {
+  const refreshToken = req.cookies?.refreshToken;
+
+  if (!refreshToken) {
+    throw ApiError.unauthorized("No refresh token provided");
+  }
+
+  // Verify JWT
+  let decoded;
+
+  try {
+    decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
+  } catch (err) {
+    res.clearCookie("refreshToken", {
+      httpOnly: true,
+      secure: false,
+      sameSite: "strict",
+      path: "/",
+    });
+
+    throw ApiError.unauthorized("Invalid or expired refresh token");
+  }
+
+  //Hash token (for DB lookup)
+  const hashedToken = crypto
+    .createHash("sha256")
+    .update(refreshToken)
+    .digest("hex");
+
+  //Find token in DB
+  const tokenDoc = await Token.findOne({ token: hashedToken });
+
+  if (!tokenDoc) {
+    res.clearCookie("refreshToken", {
+      httpOnly: true,
+      secure: false,
+      sameSite: "strict",
+      path: "/",
+    });
+
+    throw ApiError.unauthorized("Refresh token not found");
+  }
+
+  // Check expiry
+  if (tokenDoc.expiresAt < new Date()) {
+    await Token.deleteOne({ _id: tokenDoc._id });
+
+    res.clearCookie("refreshToken", {
+      httpOnly: true,
+      secure: false,
+      sameSite: "strict",
+      path: "/",
+    });
+
+    throw ApiError.unauthorized("Refresh token expired");
+  }
+
+  //Get user
+  const user = await User.findById(decoded.userId);
+
+  if (!user) {
+    throw ApiError.notFound("User not found");
+  }
+
+  //Generate new tokens
+  const accessToken = generateAccessToken(user);
+  const newRefreshToken = await generateRefreshToken(user);
+
+  //Revoke old token
+  await Token.deleteOne({ token: hashedToken });
+
+  //Set new refresh cookie
+  res.cookie("refreshToken", newRefreshToken, {
+    httpOnly: true,
+    secure: false,
+    sameSite: "strict",
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+    path: "/",
+  });
+
+  //Response
+  return res.status(200).json(
+    ApiResponse.success({
+      accessToken,
       user: {
         name: user.firstName,
         email: user.email,
         isAdmin: user.isAdmin,
+        image: user.image,
       },
       message: "Token refreshed successfully",
     }),
@@ -231,88 +291,85 @@ export const googleLogin = asyncHandler(async (req, res) => {
     throw ApiError.badRequest("Google access token is required");
   }
 
-  try {
-    // Verify token and get user info from Google API
-    const response = await axios.get(
-      "https://www.googleapis.com/oauth2/v3/userinfo",
-      {
-        headers: {
-          Authorization: `Bearer ${access_token}`,
-        },
+  // Verify token and get user info from Google API
+  const response = await axios.get(
+    "https://www.googleapis.com/oauth2/v3/userinfo",
+    {
+      headers: {
+        Authorization: `Bearer ${access_token}`,
       },
+    },
+  );
+
+  const googleUser = response.data;
+
+  const { email, given_name, family_name, picture, email_verified } =
+    googleUser;
+
+  // Check if user exists
+  const user = await User.findOne({ email });
+
+  if (!user) {
+    // Create new user if not exists
+    const newUser = new User({
+      email,
+      firstName: given_name,
+      lastName: family_name,
+      password: "google-oauth",
+      isEmailVerified: true,
+      image: picture,
+    });
+    await newUser.save();
+
+    // Generate tokens
+    const accessToken = generateAccessToken(newUser);
+    const refreshToken = await generateRefreshToken(newUser);
+
+    //Send refresh token as HTTP-only cookie
+    res.cookie("refreshToken", refreshToken, {
+      httpOnly: true,
+      secure: false,
+      sameSite: "strict",
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
+    res.status(200).json(
+      ApiResponse.success({
+        message: "Google login successful",
+        accessToken,
+        user: {
+          name: newUser.firstName,
+          email: newUser.email,
+          isAdmin: false,
+          image: newUser.image,
+        },
+      }),
     );
+  } else {
+    // Generate tokens
+    const accessToken = generateAccessToken(user);
+    const refreshToken = await generateRefreshToken(user);
 
-    const googleUser = response.data;
+    //Send refresh token as HTTP-only cookie
+    res.cookie("refreshToken", refreshToken, {
+      httpOnly: true,
+      secure: false,
+      sameSite: "strict",
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
 
-    const { email, given_name, family_name, picture, email_verified } =
-      googleUser;
-
-    // Check if user exists
-    const user = await User.findOne({ email });
-
-    if (!user) {
-      // Create new user if not exists
-      const newUser = new User({
-        email,
-        firstName: given_name,
-        lastName: family_name,
-        password: "google-oauth",
-        isEmailVerified: true,
-        image: picture,
-      });
-      await newUser.save();
-
-      // Generate tokens
-      const accessToken = generateAccessToken(newUser);
-      const refreshToken = await generateRefreshToken(newUser);
-
-      //Send refresh token as HTTP-only cookie
-      res.cookie("refreshToken", refreshToken, {
-        httpOnly: true,
-        secure: false,
-        sameSite: "strict",
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      });
-
-      res.status(200).json(
-        ApiResponse.success({
-          message: "Google login successful",
-          accessToken,
-          user: {
-            name: newUser.firstName,
-            email: newUser.email,
-            isAdmin: false,
-          },
-        }),
-      );
-    } else {
-      // Generate tokens
-      const accessToken = generateAccessToken(user);
-      const refreshToken = await generateRefreshToken(user);
-
-      //Send refresh token as HTTP-only cookie
-      res.cookie("refreshToken", refreshToken, {
-        httpOnly: true,
-        secure: false,
-        sameSite: "strict",
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      });
-
-      res.status(200).json(
-        ApiResponse.success({
-          message: "Google login successful",
-          accessToken,
-          user: {
-            name: user.firstName,
-            email: user.email,
-            isAdmin: user.isAdmin,
-          },
-        }),
-      );
-    }
-  } catch (error) {
-    console.error("Google auth error:", error.response?.data || error.message);
-    throw ApiError.unauthorized("Google authentication failed");
+    res.status(200).json(
+      ApiResponse.success({
+        message: "Google login successful",
+        accessToken,
+        user: {
+          name: user.firstName,
+          email: user.email,
+          isAdmin: user.isAdmin,
+          image: user.image,
+        },
+      }),
+    );
   }
 });
 
@@ -403,19 +460,15 @@ export const resetPassword = asyncHandler(async (req, res) => {
       .json(ApiResponse.linkExpired("TOKEN_EXPIRED", "Reset link has expired"));
   }
 
-  try {
-    user.password = password;
+  user.password = password;
 
-    // Remove reset field
-    user.resetPasswordToken = undefined;
-    user.resetPasswordExpire = undefined;
+  // Remove reset field
+  user.resetPasswordToken = undefined;
+  user.resetPasswordExpire = undefined;
 
-    await user.save();
+  await user.save();
 
-    res.status(200).json(ApiResponse.success({}, "Password reset successful"));
-  } catch (error) {
-    throw ApiError.internal("Failed to reset password");
-  }
+  res.status(200).json(ApiResponse.success({}, "Password reset successful"));
 });
 
 export const verifyResetToken = asyncHandler(async (req, res) => {
@@ -450,4 +503,30 @@ export const verifyResetToken = asyncHandler(async (req, res) => {
   }
 
   return res.status(200).json(ApiResponse.success({}, "Token valid"));
+});
+
+export const deleteAccount = asyncHandler(async (req, res) => {
+  if (!req.user) {
+    throw ApiError.unauthorized("User not authenticated");
+  }
+
+  const userId = req.user._id;
+
+  // Delete all refresh tokens associated with the user
+  await Token.deleteMany({ userId });
+
+  // Delete the user account
+  await User.findByIdAndDelete(userId);
+
+  // Clear the refresh token cookie
+  res.clearCookie("refreshToken", {
+    httpOnly: true,
+    secure: false,
+    sameSite: "strict",
+    path: "/",
+  });
+
+  res.status(200).json(
+    ApiResponse.success({}, "Account deleted successfully")
+  );
 });
