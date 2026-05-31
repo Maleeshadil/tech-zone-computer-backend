@@ -65,6 +65,7 @@ export const login = asyncHandler(async (req, res) => {
     secure: false,
     sameSite: "strict",
     maxAge: 7 * 24 * 60 * 60 * 1000,
+    path: "/",
   });
 
   res.status(200).json(
@@ -143,6 +144,7 @@ export const updateUserData = asyncHandler(async (req, res) => {
     secure: false,
     sameSite: "strict",
     maxAge: 7 * 24 * 60 * 60 * 1000,
+    path: "/",
   });
 
   res.status(200).json(
@@ -178,6 +180,8 @@ export const changePassword = asyncHandler(async (req, res) => {
 });
 
 export const refresh = asyncHandler(async (req, res) => {
+   console.log("HEADERS COOKIE:", req.headers.cookie);
+   console.log("PARSED COOKIES:", req.cookies);
   const refreshToken = req.cookies?.refreshToken;
 
   if (!refreshToken) {
@@ -331,6 +335,7 @@ export const googleLogin = asyncHandler(async (req, res) => {
       secure: false,
       sameSite: "strict",
       maxAge: 7 * 24 * 60 * 60 * 1000,
+      path: "/",
     });
 
     res.status(200).json(
@@ -356,6 +361,7 @@ export const googleLogin = asyncHandler(async (req, res) => {
       secure: false,
       sameSite: "strict",
       maxAge: 7 * 24 * 60 * 60 * 1000,
+      path: "/",
     });
 
     res.status(200).json(
