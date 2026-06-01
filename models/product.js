@@ -52,6 +52,11 @@ const productSchema = new mongoose.Schema({
     required: true,
     default: true,
   },
+  isNewArrival: {
+    type: Boolean,
+    required: true,
+    default: false,
+  },
   stock: {
     type: Number,
     required: true,
