@@ -3,20 +3,21 @@ import ApiError from "../utils/apiError.js";
 import ApiResponse from "../utils/apiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { isAdmin } from "./authController.js";
+import { getNextSequence } from "../utils/sequenceHelper.js";
 
-const createProduct = asyncHandler(async (req, res) => {
+export const createProduct = asyncHandler(async (req, res) => {
   // if (!isAdmin(req)) {
   //     throw ApiError.unauthorized("Access denied. only for admin")
   //     return
   // }
 
   const {
-    productId,
     name,
     altName,
     price,
     labelledPrice,
     description,
+    images,
     brand,
     model,
     category,
@@ -24,6 +25,18 @@ const createProduct = asyncHandler(async (req, res) => {
     isNewArrival,
     stock,
   } = req.body;
+
+  //Get current date (YYYYMMDD)
+  const today = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+
+  // Counter name resets daily
+  const counterName = `product-${today}`;
+
+  //Get sequence
+  const sequence = await getNextSequence(counterName);
+
+  //Format: PRD-20260603-0001
+  const productId = `PRD-${today}-${String(sequence).padStart(4, "0")}`;
 
   const existingProduct = await Product.findOne({ productId });
 
@@ -38,6 +51,7 @@ const createProduct = asyncHandler(async (req, res) => {
     price: price,
     labelledPrice: labelledPrice,
     description: description,
+    images: images,
     brand: brand,
     model: model,
     category: category,
@@ -48,20 +62,24 @@ const createProduct = asyncHandler(async (req, res) => {
 
   await product.save();
 
-  res.status(201).json(ApiResponse.success(product, "Product created successfully."));
+  res
+    .status(201)
+    .json(ApiResponse.success(product, "Product created successfully."));
 });
 
-const getAllProducts = asyncHandler(async (req, res) => {
+export const getAllProducts = asyncHandler(async (req, res) => {
   const products = await Product.find();
 
   if (!products || products.length === 0) {
     throw ApiError.notFound("No products found in the database.");
   }
 
-  res.status(200).json(ApiResponse.success(products, "Products retrieved successfully."));
+  res
+    .status(200)
+    .json(ApiResponse.success(products, "Products retrieved successfully."));
 });
 
-const updateProduct = asyncHandler(async (req, res) => {
+export const updateProduct = asyncHandler(async (req, res) => {
   const { productId } = req.params;
 
   // if (!isAdmin(req)) {
@@ -70,12 +88,12 @@ const updateProduct = asyncHandler(async (req, res) => {
   // }
 
   const {
-    productId,
     name,
     altName,
     price,
     labelledPrice,
     description,
+    images,
     brand,
     model,
     category,
@@ -92,6 +110,7 @@ const updateProduct = asyncHandler(async (req, res) => {
       price,
       labelledPrice,
       description,
+      images,
       brand,
       model,
       category,
@@ -99,17 +118,19 @@ const updateProduct = asyncHandler(async (req, res) => {
       isNewArrival,
       stock,
     },
-    { new: true, runValidators: true }
+    { new: true, runValidators: true },
   );
 
   if (!updatedProduct) {
     throw ApiError.notFound("Product not found. Unable to update.");
   }
 
-  res.status(200).json(ApiResponse.success(updatedProduct, "Product updated successfully."));
+  res
+    .status(200)
+    .json(ApiResponse.success(updatedProduct, "Product updated successfully."));
 });
 
-const deleteProduct = asyncHandler(async (req, res) => {
+export const deleteProduct = asyncHandler(async (req, res) => {
   // if (!isAdmin(req)) {
   //     throw ApiError.unauthorized("Access denied. only for admin")
   //     return
@@ -125,10 +146,12 @@ const deleteProduct = asyncHandler(async (req, res) => {
 
   await Product.findOneAndDelete({ productId });
 
-  res.status(200).json(ApiResponse.success({}, "Product deleted successfully."));
+  res
+    .status(200)
+    .json(ApiResponse.success({}, "Product deleted successfully."));
 });
 
-const getProductById = asyncHandler(async (req, res) => {
+export const getProductById = asyncHandler(async (req, res) => {
   const { productId } = req.params;
 
   const product = await Product.findOne({ productId });
@@ -137,10 +160,12 @@ const getProductById = asyncHandler(async (req, res) => {
     throw ApiError.notFound("Product not found.");
   }
 
-  res.status(200).json(ApiResponse.success(product, "Product retrieved successfully."));
+  res
+    .status(200)
+    .json(ApiResponse.success(product, "Product retrieved successfully."));
 });
 
-const searchProduct = asyncHandler(async (req, res) => {
+export const searchProduct = asyncHandler(async (req, res) => {
   const { query } = req.params;
 
   const products = await Product.find({
@@ -152,8 +177,12 @@ const searchProduct = asyncHandler(async (req, res) => {
   });
 
   if (!products || products.length === 0) {
-    return res.status(200).json(ApiResponse.success([], "No products found matching your search."));
+    return res
+      .status(200)
+      .json(ApiResponse.success([], "No products found matching your search."));
   }
 
-  res.status(200).json(ApiResponse.success(products, "Products found successfully."));
+  res
+    .status(200)
+    .json(ApiResponse.success(products, "Products found successfully."));
 });

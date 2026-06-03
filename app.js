@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import cookieParser from "cookie-parser";
 import { connectDB } from "./config/db.js";
 import authRouter from "./routers/authRoute.js";
+import productRouter from "./routers/productRoute.js";
 import errorHandler from "./middlewares/errorHandlerMiddleware.js";
 
 dotenv.config();
@@ -27,6 +28,7 @@ app.use(
 // Routes
 // TODO: Add your API routes here
 app.use("/api/auth", authRouter);
+app.use("/api/products", productRouter);
 
 // Error handler (must be last)
 app.use(errorHandler);
