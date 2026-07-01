@@ -1,5 +1,21 @@
 import mongoose from "mongoose";
 
+const specificationSchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    value: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+  },
+  { _id: false },
+);
+
 const productSchema = new mongoose.Schema({
   productId: {
     type: String,
@@ -46,6 +62,10 @@ const productSchema = new mongoose.Schema({
   category: {
     type: String,
     required: true,
+  },
+  specifications: {
+    type: [specificationSchema],
+    default: [],
   },
   isAvailable: {
     type: Boolean,

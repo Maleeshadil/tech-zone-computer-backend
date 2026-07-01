@@ -4,6 +4,7 @@ import ApiResponse from "../utils/apiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { isAdmin } from "./authController.js";
 import { getNextSequence } from "../utils/sequenceHelper.js";
+import slugify from "slugify";
 
 export const createProduct = asyncHandler(async (req, res) => {
   // if (!isAdmin(req)) {
@@ -14,6 +15,7 @@ export const createProduct = asyncHandler(async (req, res) => {
   const {
     name,
     altName,
+    altNames,
     price,
     labelledPrice,
     description,
@@ -24,6 +26,7 @@ export const createProduct = asyncHandler(async (req, res) => {
     isAvailable,
     isNewArrival,
     stock,
+    specifications,
   } = req.body;
 
   //Get current date (YYYYMMDD)
@@ -47,7 +50,12 @@ export const createProduct = asyncHandler(async (req, res) => {
   const product = new Product({
     productId: productId,
     name: name,
+    slug: slugify(name, {
+      lower: true,
+      strict: true,
+    }),
     altName: altName,
+    altNames: altNames,
     price: price,
     labelledPrice: labelledPrice,
     description: description,
@@ -58,6 +66,7 @@ export const createProduct = asyncHandler(async (req, res) => {
     isAvailable: isAvailable,
     isNewArrival: isNewArrival,
     stock: stock,
+    specifications: specifications,
   });
 
   await product.save();
@@ -68,15 +77,99 @@ export const createProduct = asyncHandler(async (req, res) => {
 });
 
 export const getAllProducts = asyncHandler(async (req, res) => {
-  const products = await Product.find();
+  const isAdminRoute = req.baseUrl.includes("/admin");
 
-  if (!products || products.length === 0) {
-    throw ApiError.notFound("No products found in the database.");
+  // If requesting all products (for admin or counts)
+  if (req.query.all === "true" || (isAdminRoute && !req.query.page && !req.query.limit)) {
+    const products = await Product.find();
+    return res
+      .status(200)
+      .json(ApiResponse.success(products, "Products retrieved successfully."));
   }
+
+  const {
+    page = 1,
+    limit = 9,
+    search,
+    category,
+    maxPrice,
+    brands,
+    inStock,
+    outOfStock,
+    sortBy,
+  } = req.query;
+
+  const query = {};
+
+  // Search filter
+  if (search) {
+    query.$or = [
+      { name: { $regex: search, $options: "i" } },
+      { description: { $regex: search, $options: "i" } },
+      { altNames: { $elemMatch: { $regex: search, $options: "i" } } },
+    ];
+  }
+
+  // Category filter
+  if (category && category !== "All") {
+    query.category = { $regex: new RegExp(`^${category}$`, "i") };
+  }
+
+  // Max Price filter
+  if (maxPrice) {
+    query.price = { $lte: Number(maxPrice) };
+  }
+
+  // Brands filter (comma-separated)
+  if (brands) {
+    const brandList = brands.split(",").map((b) => b.trim()).filter(Boolean);
+    if (brandList.length > 0) {
+      query.brand = { $in: brandList.map((b) => new RegExp(`^${b}$`, "i")) };
+    }
+  }
+
+  // Availability filter
+  if (inStock === "true" && outOfStock === "false") {
+    query.isAvailable = true;
+  } else if (inStock === "false" && outOfStock === "true") {
+    query.isAvailable = false;
+  } else if (inStock === "false" && outOfStock === "false") {
+    query.isAvailable = null;
+  }
+
+  const pageNum = parseInt(page) || 1;
+  const limitNum = parseInt(limit) || 9;
+  const skip = (pageNum - 1) * limitNum;
+
+  // Sorting
+  let sortQuery = {};
+  if (sortBy === "price-low") {
+    sortQuery = { price: 1 };
+  } else if (sortBy === "price-high") {
+    sortQuery = { price: -1 };
+  } else if (sortBy === "name") {
+    sortQuery = { name: 1 };
+  } else {
+    sortQuery = { _id: -1 }; // newest
+  }
+
+  const total = await Product.countDocuments(query);
+  const products = await Product.find(query)
+    .sort(sortQuery)
+    .skip(skip)
+    .limit(limitNum);
 
   res
     .status(200)
-    .json(ApiResponse.success(products, "Products retrieved successfully."));
+    .json(
+      ApiResponse.paginated(
+        products,
+        pageNum,
+        limitNum,
+        total,
+        "Products retrieved successfully."
+      )
+    );
 });
 
 export const updateProduct = asyncHandler(async (req, res) => {
@@ -90,6 +183,7 @@ export const updateProduct = asyncHandler(async (req, res) => {
   const {
     name,
     altName,
+    altNames,
     price,
     labelledPrice,
     description,
@@ -100,6 +194,7 @@ export const updateProduct = asyncHandler(async (req, res) => {
     isAvailable,
     isNewArrival,
     stock,
+    specifications,
   } = req.body;
 
   const updatedProduct = await Product.findOneAndUpdate(
@@ -107,6 +202,7 @@ export const updateProduct = asyncHandler(async (req, res) => {
     {
       name,
       altName,
+      altNames,
       price,
       labelledPrice,
       description,
@@ -117,6 +213,7 @@ export const updateProduct = asyncHandler(async (req, res) => {
       isAvailable,
       isNewArrival,
       stock,
+      specifications,
     },
     { new: true, runValidators: true },
   );
@@ -152,9 +249,23 @@ export const deleteProduct = asyncHandler(async (req, res) => {
 });
 
 export const getProductById = asyncHandler(async (req, res) => {
-  const { productId } = req.params;
+  const {productId} = req.params;
 
   const product = await Product.findOne({ productId });
+
+  if (!product) {
+    throw ApiError.notFound("Product not found.");
+  }
+
+  res
+    .status(200)
+    .json(ApiResponse.success(product, "Product retrieved successfully."));
+});
+
+export const getProductBySlug = asyncHandler(async (req, res) => {
+  const { slug } = req.params;
+
+  const product = await Product.findOne({ slug });
 
   if (!product) {
     throw ApiError.notFound("Product not found.");
@@ -185,4 +296,18 @@ export const searchProduct = asyncHandler(async (req, res) => {
   res
     .status(200)
     .json(ApiResponse.success(products, "Products found successfully."));
+});
+
+export const getProductByMongooseId = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+
+  const product = await Product.findById(id);
+
+  if (!product) {
+    throw ApiError.notFound("Product not found.");
+  }
+
+  res
+    .status(200)
+    .json(ApiResponse.success(product, "Product retrieved successfully."));
 });
