@@ -6,6 +6,7 @@ import { connectDB } from "./config/db.js";
 import authRouter from "./routers/authRoute.js";
 import adminProductRoutes from './routers/adminProductRoute.js'
 import customerProductRoutes from './routers/customerProductRoute.js'
+import orderRoutes from './routers/orderRoute.js'
 import errorHandler from "./middlewares/errorHandlerMiddleware.js";
 
 dotenv.config();
@@ -30,6 +31,7 @@ app.use(cookieParser());
 app.use("/api/auth", authRouter);
 app.use("/api/admin/products", adminProductRoutes);
 app.use("/api/products", customerProductRoutes);
+app.use("/api/orders", orderRoutes);
 
 // Error handler (must be last)
 app.use(errorHandler);
