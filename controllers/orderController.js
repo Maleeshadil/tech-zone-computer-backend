@@ -296,3 +296,442 @@ export const getMyOrders = asyncHandler(async (req, res) => {
     .json(ApiResponse.success(orders, "Orders fetched successfully"));
 });
 
+const VALID_ORDER_STATUSES = [
+  "Order Confirmed",
+  "Pending",
+  "Processing",
+  "Shipped",
+  "Delivered",
+  "Cancelled",
+];
+
+// GET /api/orders/admin
+export const getAdminOrders = asyncHandler(async (req, res) => {
+  const {
+    page = 1,
+    limit = 8,
+    search = "",
+    status = "all",
+    paymentMethod = "all",
+    fromDate = "",
+    toDate = "",
+    all = "false",
+  } = req.query;
+
+  const query = {};
+
+  if (search && String(search).trim()) {
+    const escaped = String(search)
+      .trim()
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(escaped, "i");
+    query.$or = [
+      { orderNumber: regex },
+      { "shippingInfo.firstName": regex },
+      { "shippingInfo.lastName": regex },
+      { "shippingInfo.email": regex },
+      { "shippingInfo.phone": regex },
+    ];
+  }
+
+  if (status && status !== "all") {
+    if (status === "Pending") {
+      query.status = { $in: ["Pending", "Order Confirmed"] };
+    } else {
+      query.status = status;
+    }
+  }
+
+  if (paymentMethod && paymentMethod !== "all") {
+    query.paymentMethod = paymentMethod;
+  }
+
+  if (fromDate || toDate) {
+    query.orderDate = {};
+    if (fromDate) {
+      const start = new Date(fromDate);
+      if (!Number.isNaN(start.getTime())) {
+        start.setHours(0, 0, 0, 0);
+        query.orderDate.$gte = start;
+      }
+    }
+    if (toDate) {
+      const end = new Date(toDate);
+      if (!Number.isNaN(end.getTime())) {
+        end.setHours(23, 59, 59, 999);
+        query.orderDate.$lte = end;
+      }
+    }
+    if (Object.keys(query.orderDate).length === 0) {
+      delete query.orderDate;
+    }
+  }
+
+  const [totalOrders, deliveredCount, cancelledCount, pendingCount] =
+    await Promise.all([
+      Order.countDocuments(),
+      Order.countDocuments({ status: "Delivered" }),
+      Order.countDocuments({ status: "Cancelled" }),
+      Order.countDocuments({
+        status: { $nin: ["Delivered", "Cancelled"] },
+      }),
+    ]);
+
+  const stats = {
+    totalOrders,
+    delivered: deliveredCount,
+    pending: pendingCount,
+    cancelled: cancelledCount,
+  };
+
+  if (all === "true") {
+    const orders = await Order.find(query).sort({ createdAt: -1 });
+    return res.status(200).json({
+      success: true,
+      message: "All orders fetched successfully",
+      data: orders,
+      stats,
+    });
+  }
+
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.max(1, Math.min(50, parseInt(limit, 10) || 8));
+  const skip = (pageNum - 1) * limitNum;
+
+  const [orders, filteredTotal] = await Promise.all([
+    Order.find(query).sort({ createdAt: -1 }).skip(skip).limit(limitNum),
+    Order.countDocuments(query),
+  ]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTotal / limitNum));
+
+  return res.status(200).json({
+    success: true,
+    message: "Orders fetched successfully",
+    data: orders,
+    stats,
+    pagination: {
+      page: pageNum,
+      limit: limitNum,
+      total: filteredTotal,
+      totalPages,
+      hasNextPage: pageNum < totalPages,
+      hasPrevPage: pageNum > 1,
+    },
+  });
+});
+
+// GET /api/orders/admin/notifications
+export const getAdminNotifications = asyncHandler(async (req, res) => {
+  const [notifications, unreadCount] = await Promise.all([
+    Order.find({})
+      .sort({ createdAt: -1 })
+      .limit(30)
+      .select(
+        "orderNumber shippingInfo.firstName shippingInfo.lastName shippingInfo.email total status paymentMethod paymentSummary items orderDate createdAt adminRead",
+      )
+      .lean(),
+    Order.countDocuments({ adminRead: { $ne: true } }),
+  ]);
+
+  return res.status(200).json(
+    ApiResponse.success(
+      {
+        unreadCount,
+        notifications,
+      },
+      "Order notifications fetched successfully",
+    ),
+  );
+});
+
+// PATCH /api/orders/admin/notifications/read-all
+export const markAllAdminNotificationsRead = asyncHandler(async (req, res) => {
+  await Order.updateMany(
+    { adminRead: { $ne: true } },
+    { $set: { adminRead: true } },
+  );
+
+  return res
+    .status(200)
+    .json(ApiResponse.success({}, "All notifications marked as read"));
+});
+
+// PATCH /api/orders/admin/:id/read
+export const markAdminNotificationRead = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    throw ApiError.badRequest("Invalid order ID");
+  }
+
+  const order = await Order.findByIdAndUpdate(
+    id,
+    { $set: { adminRead: true } },
+    { returnDocument: "after" },
+  );
+
+  if (!order) {
+    throw ApiError.notFound("Order not found");
+  }
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(order, "Notification marked as read"));
+});
+
+// GET /api/orders/admin/:id
+export const getAdminOrderById = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const order = mongoose.Types.ObjectId.isValid(id)
+    ? await Order.findById(id)
+    : await Order.findOne({ orderNumber: id });
+
+  if (!order) {
+    throw ApiError.notFound("Order not found");
+  }
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(order, "Order fetched successfully"));
+});
+
+// PATCH /api/orders/admin/:id/status
+export const updateAdminOrderStatus = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const { status } = req.body;
+
+  if (!VALID_ORDER_STATUSES.includes(status)) {
+    throw ApiError.badRequest("Invalid order status");
+  }
+
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    throw ApiError.badRequest("Invalid order ID");
+  }
+
+  const order = await Order.findByIdAndUpdate(
+    id,
+    { $set: { status, adminRead: true } },
+    { returnDocument: "after" },
+  );
+
+  if (!order) {
+    throw ApiError.notFound("Order not found");
+  }
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(order, "Order status updated successfully"));
+});
+
+const buildSalesSeries = (orders, days) => {
+  const now = new Date();
+  const buckets = [];
+
+  if (days <= 7) {
+    for (let i = days - 1; i >= 0; i -= 1) {
+      const d = new Date(now);
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - i);
+      const next = new Date(d);
+      next.setDate(next.getDate() + 1);
+
+      const label = d.toLocaleDateString("en-US", { weekday: "short" });
+      const fullDate = d.toLocaleDateString("en-US", {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+      });
+
+      const revenue = orders
+        .filter((o) => {
+          const dt = new Date(o.orderDate || o.createdAt);
+          return dt >= d && dt < next && o.status !== "Cancelled";
+        })
+        .reduce((sum, o) => sum + Number(o.total || 0), 0);
+
+      buckets.push({ label, fullDate, revenue });
+    }
+    return buckets;
+  }
+
+  const bucketCount = days <= 30 ? 6 : 6;
+  const stepDays = Math.ceil(days / bucketCount);
+  for (let i = bucketCount - 1; i >= 0; i -= 1) {
+    const end = new Date(now);
+    end.setHours(23, 59, 59, 999);
+    end.setDate(end.getDate() - i * stepDays);
+
+    const start = new Date(end);
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - (stepDays - 1));
+
+    const label = start.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    });
+    const fullDate = `${label} - ${end.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    })}`;
+
+    const revenue = orders
+      .filter((o) => {
+        const dt = new Date(o.orderDate || o.createdAt);
+        return dt >= start && dt <= end && o.status !== "Cancelled";
+      })
+      .reduce((sum, o) => sum + Number(o.total || 0), 0);
+
+    buckets.push({ label, fullDate, revenue });
+  }
+  return buckets;
+};
+
+// GET /api/orders/admin/dashboard
+export const getAdminDashboard = asyncHandler(async (req, res) => {
+  const days = Math.max(1, Math.min(365, parseInt(req.query.days, 10) || 30));
+  const salesDays = Math.max(
+    1,
+    Math.min(365, parseInt(req.query.salesDays, 10) || 7),
+  );
+
+  const now = new Date();
+  const periodStart = new Date(now);
+  periodStart.setHours(0, 0, 0, 0);
+  periodStart.setDate(periodStart.getDate() - (days - 1));
+
+  const prevPeriodStart = new Date(periodStart);
+  prevPeriodStart.setDate(prevPeriodStart.getDate() - days);
+
+  const salesStart = new Date(now);
+  salesStart.setHours(0, 0, 0, 0);
+  salesStart.setDate(salesStart.getDate() - (salesDays - 1));
+
+  const [
+    allOrders,
+    recentOrders,
+    totalCustomers,
+    totalProducts,
+    allProducts,
+    lowStockProducts,
+  ] = await Promise.all([
+    Order.find({})
+      .select("total status orderDate createdAt items")
+      .lean(),
+    Order.find({})
+      .sort({ createdAt: -1 })
+      .limit(5)
+      .select(
+        "orderNumber shippingInfo.firstName shippingInfo.lastName shippingInfo.email total status orderDate createdAt paymentMethod paymentSummary deliveryMethod items subtotal deliveryFee",
+      )
+      .lean(),
+    User.countDocuments({ isAdmin: { $ne: true } }),
+    Product.countDocuments(),
+    Product.find({})
+      .select("_id productId name images price stock isAvailable")
+      .lean(),
+    Product.find({ $or: [{ stock: { $lte: 10 } }, { isAvailable: false }] })
+      .sort({ stock: 1 })
+      .limit(5)
+      .select("_id productId name images stock isAvailable")
+      .lean(),
+  ]);
+
+  const totalOrdersCount = allOrders.length;
+  const totalRevenue = allOrders
+    .filter((o) => o.status !== "Cancelled")
+    .reduce((sum, o) => sum + Number(o.total || 0), 0);
+
+  const currentPeriodOrders = allOrders.filter(
+    (o) => new Date(o.orderDate || o.createdAt) >= periodStart,
+  );
+  const prevPeriodOrders = allOrders.filter((o) => {
+    const dt = new Date(o.orderDate || o.createdAt);
+    return dt >= prevPeriodStart && dt < periodStart;
+  });
+
+  const currentRevenue = currentPeriodOrders
+    .filter((o) => o.status !== "Cancelled")
+    .reduce((sum, o) => sum + Number(o.total || 0), 0);
+  const prevRevenue = prevPeriodOrders
+    .filter((o) => o.status !== "Cancelled")
+    .reduce((sum, o) => sum + Number(o.total || 0), 0);
+
+  const calcGrowth = (curr, prev) => {
+    if (prev === 0) return curr > 0 ? 100 : 0;
+    return Math.round(((curr - prev) / prev) * 100);
+  };
+
+  const salesSeries = buildSalesSeries(
+    allOrders.filter((o) => new Date(o.orderDate || o.createdAt) >= salesStart),
+    salesDays,
+  );
+
+  // Aggregate top-selling products from non-cancelled orders
+  const productById = new Map(allProducts.map((p) => [String(p._id), p]));
+  const soldMap = new Map();
+
+  for (const order of allOrders) {
+    if (order.status === "Cancelled") continue;
+    for (const item of order.items || []) {
+      const key = String(item.productId || item.name);
+      const existing = soldMap.get(key) || {
+        productId: item.productId,
+        name: item.name,
+        image: item.image,
+        sold: 0,
+      };
+      existing.sold += Number(item.qty || 1);
+      const matchedProduct = productById.get(String(item.productId));
+      if (matchedProduct) {
+        existing.name = matchedProduct.name;
+        existing.image = matchedProduct.images?.[0] || existing.image;
+        existing.slugId = matchedProduct.productId;
+      }
+      soldMap.set(key, existing);
+    }
+  }
+
+  const topSelling = Array.from(soldMap.values())
+    .sort((a, b) => b.sold - a.sold)
+    .slice(0, 4);
+
+  if (topSelling.length < 4) {
+    const existingIds = new Set(topSelling.map((t) => String(t.productId)));
+    for (const prod of allProducts) {
+      if (topSelling.length >= 4) break;
+      if (!existingIds.has(String(prod._id))) {
+        topSelling.push({
+          productId: String(prod._id),
+          slugId: prod.productId,
+          name: prod.name,
+          image: prod.images?.[0] || "/images/default-product-01.png",
+          sold: 0,
+        });
+      }
+    }
+  }
+
+  return res.status(200).json(
+    ApiResponse.success(
+      {
+        stats: {
+          totalOrders: totalOrdersCount,
+          totalRevenue,
+          totalCustomers,
+          totalProducts,
+          ordersTrend: calcGrowth(
+            currentPeriodOrders.length,
+            prevPeriodOrders.length,
+          ),
+          revenueTrend: calcGrowth(currentRevenue, prevRevenue),
+        },
+        salesSeries,
+        recentOrders,
+        topSellingProducts: topSelling,
+        stockAlerts: lowStockProducts,
+      },
+      "Dashboard summary fetched successfully",
+    ),
+  );
+});
+

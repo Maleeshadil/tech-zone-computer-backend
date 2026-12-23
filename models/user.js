@@ -38,11 +38,21 @@ const userSchema = new mongoose.Schema({
     type: String,
     default: "/images/default-profile.png",
   },
+  phone: {
+    type: String,
+    default: "",
+    trim: true,
+  },
+  customerStatus: {
+    type: String,
+    enum: ["", "Active", "VIP", "Pending", "Suspended"],
+    default: "",
+  },
 
   resetPasswordToken: String,
 
   resetPasswordExpire: Date,
-});
+}, { timestamps: true });
 
 // Hash password before saving
 userSchema.pre("save", async function () {

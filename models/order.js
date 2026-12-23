@@ -96,6 +96,7 @@ const orderSchema = new mongoose.Schema(
       type: String,
       enum: [
         "Order Confirmed",
+        "Pending",
         "Processing",
         "Shipped",
         "Delivered",
@@ -116,6 +117,10 @@ const orderSchema = new mongoose.Schema(
       required: true,
     },
     emailSent: {
+      type: Boolean,
+      default: false,
+    },
+    adminRead: {
       type: Boolean,
       default: false,
     },
