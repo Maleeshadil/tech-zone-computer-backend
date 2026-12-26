@@ -10,6 +10,7 @@ import customerProductRoutes from './routers/customerProductRoute.js'
 import orderRoutes from './routers/orderRoute.js'
 import couponRoutes from './routers/couponRoute.js'
 import automaticDiscountRoutes from './routers/automaticDiscountRoute.js'
+import reviewRoutes from './routers/reviewRoute.js'
 import errorHandler from "./middlewares/errorHandlerMiddleware.js";
 
 dotenv.config();
@@ -38,6 +39,7 @@ app.use("/api/products", customerProductRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/coupons", couponRoutes);
 app.use("/api/automatic-discounts", automaticDiscountRoutes);
+app.use("/api/reviews", reviewRoutes);
 
 // Error handler (must be last)
 app.use(errorHandler);

@@ -142,6 +142,18 @@ const orderSchema = new mongoose.Schema(
       type: Date,
       required: true,
     },
+    deliveredAt: {
+      type: Date,
+      default: null,
+    },
+    reviewRequestSent: {
+      type: Boolean,
+      default: false,
+    },
+    reviewRequestSentAt: {
+      type: Date,
+      default: null,
+    },
     emailSent: {
       type: Boolean,
       default: false,

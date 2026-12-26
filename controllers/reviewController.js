@@ -1,91 +1,171 @@
-import Review from "../models/review";
+import mongoose from "mongoose";
+import Review from "../models/review.js";
+import Order from "../models/order.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import ApiError from "../utils/apiError.js";
 import ApiResponse from "../utils/apiResponse.js";
 
+// Rule 7: Validate rating strictly on the server (integer 1..5)
+const validateServerRating = (rawRating) => {
+  const num = Number(rawRating);
+  if (!Number.isInteger(num) || num < 1 || num > 5) {
+    throw ApiError.badRequest("Rating must be a whole number between 1 and 5");
+  }
+  return num;
+};
+
+// POST /api/reviews (Store or Product Review)
 const createReview = asyncHandler(async (req, res) => {
-  const { rating, comment, status } = req.body;
+  const { reviewType = "store", orderId, productId, rating, comment } = req.body;
   const userId = req.user._id;
 
-  const existingReview = await Review.findOne({
-    userId,
-  });
-
-  if (existingReview) {
-    throw ApiError.badRequest("You have already submitted a review");
+  if (!["store", "product"].includes(reviewType)) {
+    throw ApiError.badRequest("Invalid review type");
   }
 
-  const review = new Review({
-    userId,
-    rating,
-    comment,
-    status: "Pending",
-  });
-
-  await review.save();
-
-  res
-    .status(201)
-    .json(ApiResponse.success(review, "Review submitted successfully"));
-});
-
-const getApprovedReviews = asyncHandler(async (req, res) => {
-  const page = Math.max(1, parseInt(req.query.page) || 1);
-  const limit = Math.max(1, Math.min(100, parseInt(req.query.limit) || 10));
-
-  if (page < 1 || limit < 1) {
-    throw ApiError.badRequest("Page and limit must be positive integers");
-    return;
+  const validRating = validateServerRating(rating);
+  const trimmedComment = String(comment || "").trim();
+  if (!trimmedComment) {
+    throw ApiError.badRequest("Please enter your review comment");
   }
 
-  if (page > 1 || page > 100) {
-    throw ApiError.badRequest("Page must be between 1 and 100");
-    return;
-  }
+  if (reviewType === "product") {
+    // Rule 2: Verify purchase via both orderId and productId references
+    if (
+      !mongoose.Types.ObjectId.isValid(orderId) ||
+      !mongoose.Types.ObjectId.isValid(productId)
+    ) {
+      throw ApiError.badRequest("Valid order and product references are required");
+    }
 
-  const reviews = await Review.find({ status: "Approved" })
-    .populate("userId", "firstName ,lastName, image")
-    .sort({ createdAt: -1 })
-    .skip((page - 1) * limit)
-    .limit(limit);
+    const order = await Order.findById(orderId).lean();
+    if (!order) {
+      throw ApiError.notFound("Order not found");
+    }
 
-  const total = await Review.countDocuments({ status: "Approved" });
+    const userEmail = String(req.user.email || "").toLowerCase();
+    const orderEmail = String(order.shippingInfo?.email || "").toLowerCase();
+    const ownsOrder =
+      (order.user && String(order.user) === String(userId)) ||
+      (userEmail && orderEmail && userEmail === orderEmail);
 
-  res
-    .status(200)
-    .json(
-      ApiResponse.paginated(
-        reviews,
-        page,
-        limit,
-        total,
-        "Reviews retrieved successfully",
-      ),
+    if (!ownsOrder) {
+      throw ApiError.forbidden("You can only review products from your own orders");
+    }
+
+    // Rule 3: Check on backend that order is Delivered
+    if (order.status !== "Delivered") {
+      throw ApiError.badRequest(
+        "Product reviews can only be submitted after the order is delivered",
+      );
+    }
+
+    // Rule 2: Verify product exists in that order's items
+    const purchasedItem = (order.items || []).find(
+      (item) => String(item.productId) === String(productId),
     );
+    if (!purchasedItem) {
+      throw ApiError.badRequest("This product was not part of the specified order");
+    }
+
+    // Rule 1 & Rule 5: Check duplicate per customer per order item
+    const existing = await Review.findOne({
+      userId,
+      orderId,
+      productId,
+      reviewType: "product",
+    });
+    if (existing) {
+      throw ApiError.badRequest(
+        "You have already submitted a review for this ordered item",
+      );
+    }
+
+    try {
+      const review = await Review.create({
+        reviewType: "product",
+        userId,
+        orderId,
+        productId,
+        rating: validRating,
+        comment: trimmedComment,
+        status: "Pending",
+      });
+
+      return res
+        .status(201)
+        .json(
+          ApiResponse.success(
+            review,
+            "Product review submitted! It will appear after admin approval.",
+          ),
+        );
+    } catch (err) {
+      if (err?.code === 11000) {
+        throw ApiError.badRequest(
+          "You have already submitted a review for this ordered item",
+        );
+      }
+      throw err;
+    }
+  }
+
+  // Store Review
+  const existingStoreReview = await Review.findOne({
+    userId,
+    reviewType: "store",
+  });
+  if (existingStoreReview) {
+    throw ApiError.badRequest("You have already submitted a store review");
+  }
+
+  try {
+    const review = await Review.create({
+      reviewType: "store",
+      userId,
+      rating: validRating,
+      comment: trimmedComment,
+      status: "Pending",
+    });
+
+    return res
+      .status(201)
+      .json(
+        ApiResponse.success(
+          review,
+          "Store review submitted! It will appear after admin approval.",
+        ),
+      );
+  } catch (err) {
+    if (err?.code === 11000) {
+      throw ApiError.badRequest("You have already submitted a store review");
+    }
+    throw err;
+  }
 });
 
-const getAllReviews = asyncHandler(async (req, res) => {
-  const page = Math.max(1, parseInt(req.query.page) || 1);
-  const limit = Math.max(1, Math.min(100, parseInt(req.query.limit) || 10));
-  const status = req.query.status;
+// GET /api/reviews (Approved Store Reviews for CustomerReview & TestimonialsSection)
+const getApprovedReviews = asyncHandler(async (req, res) => {
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.max(1, Math.min(100, parseInt(req.query.limit, 10) || 10));
+  const ratingFilter = req.query.rating ? Number(req.query.rating) : null;
+  const sortOrder = req.query.sort === "oldest" ? 1 : -1;
 
-  if (page < 1 || limit < 1) {
-    throw ApiError.badRequest("Page and limit must be positive integers");
-    return;
-  }
-
-  if (page > 1 || page > 100) {
+  if (page < 1 || page > 100) {
     throw ApiError.badRequest("Page must be between 1 and 100");
-    return;
   }
 
-  const filter = status ? { status } : {};
+  const filter = { reviewType: "store", status: "Approved" };
+  if (ratingFilter && ratingFilter >= 1 && ratingFilter <= 5) {
+    filter.rating = ratingFilter;
+  }
 
   const reviews = await Review.find(filter)
-    .populate("userId", "firstName, lastName, image")
-    .sort({ createdAt: -1 })
+    .populate("userId", "firstName lastName image")
+    .sort({ createdAt: sortOrder })
     .skip((page - 1) * limit)
-    .limit(limit);
+    .limit(limit)
+    .lean();
 
   const total = await Review.countDocuments(filter);
 
@@ -97,131 +177,246 @@ const getAllReviews = asyncHandler(async (req, res) => {
         page,
         limit,
         total,
-        "Reviews retrieved successfully",
+        "Store reviews retrieved successfully",
       ),
     );
 });
 
-const approveReview = asyncHandler(async (req, res) => {
-  const { reviewId } = req.params;
-  const review = await Review.findByIdAndUpdate(
-    reviewId,
-    { status: "Approved" },
-    { new: true },
-  );
-
-  if (!review) {
-    throw ApiError.notFound("Review not found");
-  }
-
-  res
-    .status(200)
-    .json(ApiResponse.success(review, "Review approved successfully"));
-});
-
-const rejectReview = asyncHandler(async (req, res) => {
-  const { reviewId } = req.params;
-  const review = await Review.findByIdAndUpdate(
-    reviewId,
-    { status: "Rejected" },
-    { new: true },
-  );
-
-  if (!review) {
-    throw ApiError.notFound("Review not found");
-  }
-
-  res
-    .status(200)
-    .json(ApiResponse.success(review, "Review rejected successfully"));
-});
-
-const deleteReview = asyncHandler(async (req, res) => {
-  const { reviewId } = req.params;
-  const review = await Review.findByIdAndDelete(reviewId);
-
-  if (!review) {
-    throw ApiError.notFound("Review not found");
-  }
-
-  res
-    .status(200)
-    .json(ApiResponse.success(review, "Review deleted successfully"));
-});
-
+// GET /api/reviews/stats (Store Review Stats)
 const getReviewStats = asyncHandler(async (req, res) => {
-  // Aggregate statistics for approved reviews only
   const stats = await Review.aggregate([
-    { $match: { status: "Approved" } },
-
-    // Use $facet to run multiple aggregation pipelines in parallel
+    { $match: { reviewType: "store", status: "Approved" } },
     {
       $facet: {
-        //Calculate overall review statistics
         overview: [
           {
             $group: {
-              _id: null, // Group all documents together (no grouping key)
+              _id: null,
               avgRating: { $avg: "$rating" },
               totalReviews: { $sum: 1 },
             },
           },
         ],
-
-        //Calculate rating distribution (how many 1-star, 2-star, etc.)
         distribution: [
           {
             $group: {
-              _id: "$rating", // Group by rating value (1, 2, 3, 4, 5)
+              _id: "$rating",
               count: { $sum: 1 },
             },
           },
-          //Sort by rating in ascending order (1 to 5)
           { $sort: { _id: 1 } },
         ],
       },
     },
   ]);
 
-  // OVERVIEW
-
-  const overview = stats[0].overview[0];
-
-  const averageRating = overview ? Number(overview.avgRating.toFixed(2)) : 0;
-
+  const overview = stats[0]?.overview?.[0];
+  const averageRating = overview ? Number(overview.avgRating.toFixed(1)) : 0;
   const totalReviews = overview ? overview.totalReviews : 0;
+  const raw = stats[0]?.distribution || [];
 
-  // DISTRIBUTION RAW
+  const ratingDistribution = [5, 4, 3, 2, 1].map((star) => {
+    const found = raw.find((d) => d._id === star);
+    const count = found ? found.count : 0;
+    return {
+      rating: star,
+      count,
+      percentage:
+        totalReviews > 0 ? Math.round((count / totalReviews) * 100) : 0,
+    };
+  });
 
-  const raw = stats[0].distribution;
+  const positiveCount = [4, 5].reduce((sum, star) => {
+    const found = raw.find((d) => d._id === star);
+    return sum + (found ? found.count : 0);
+  }, 0);
+  const recommendPercentage =
+    totalReviews > 0 ? Math.round((positiveCount / totalReviews) * 100) : 0;
 
-  // Create a complete rating distribution array (1-5 stars) with counts and percentages
-
-    const ratingDistribution = [1, 2, 3, 4, 5].map((star) => {
-      // Find the count for this star rating from the aggregation results
-      const found = raw.find((d) => d._id === star);
-      // If this rating exists in the data, use its count; otherwise default to 0
-      const count = found ? found.count : 0;
-
-      return {
-        rating: star, // Star rating (1, 2, 3, 4, or 5)
-        count, // Number of reviews with this rating
-        percentage:
-          totalReviews > 0
-            ? Number(((count / totalReviews) * 100).toFixed(2)) // If no reviews exist, percentage is 0 (avoid division by zero)
-            : 0,
-      };
-    });
-
-  // RESPONSE
   res.status(200).json(
     ApiResponse.success(
       {
         averageRating,
         totalReviews,
+        recommendPercentage,
         ratingDistribution,
       },
       "Review stats retrieved successfully",
     ),
   );
 });
+
+// Rule 6: GET /api/reviews/product/:productId (Approved Product Reviews ONLY)
+const getApprovedProductReviews = asyncHandler(async (req, res) => {
+  const { productId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(productId)) {
+    throw ApiError.badRequest("Invalid product ID");
+  }
+
+  const filter = {
+    reviewType: "product",
+    productId: new mongoose.Types.ObjectId(productId),
+    status: "Approved",
+  };
+
+  const reviews = await Review.find(filter)
+    .populate("userId", "firstName lastName image")
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const totalReviews = reviews.length;
+  const averageRating =
+    totalReviews > 0
+      ? Number(
+          (
+            reviews.reduce((sum, r) => sum + Number(r.rating || 0), 0) /
+            totalReviews
+          ).toFixed(1),
+        )
+      : 0;
+
+  return res.status(200).json(
+    ApiResponse.success(
+      {
+        reviews,
+        totalReviews,
+        averageRating,
+      },
+      "Product reviews retrieved successfully",
+    ),
+  );
+});
+
+// GET /api/reviews/eligible-products (Delivered order items for current user)
+const getEligibleProductsForReview = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const email = String(req.user.email || "").trim().toLowerCase();
+
+  const orderFilter = email
+    ? { status: "Delivered", $or: [{ user: userId }, { "shippingInfo.email": email }] }
+    : { status: "Delivered", user: userId };
+
+  const [deliveredOrders, existingReviews] = await Promise.all([
+    Order.find(orderFilter)
+      .sort({ deliveredAt: -1, createdAt: -1 })
+      .select("_id orderNumber deliveredAt updatedAt orderDate items")
+      .lean(),
+    Review.find({ userId, reviewType: "product" })
+      .select("orderId productId")
+      .lean(),
+  ]);
+
+  const reviewedSet = new Set(
+    existingReviews.map((r) => `${String(r.orderId)}:${String(r.productId)}`),
+  );
+
+  const eligibleItems = [];
+  for (const order of deliveredOrders) {
+    for (const item of order.items || []) {
+      if (!mongoose.Types.ObjectId.isValid(item.productId)) continue;
+      const key = `${String(order._id)}:${String(item.productId)}`;
+      eligibleItems.push({
+        orderId: String(order._id),
+        orderNumber: order.orderNumber,
+        deliveredAt: order.deliveredAt || order.updatedAt || order.orderDate,
+        productId: String(item.productId),
+        productName: item.name,
+        productImage: item.image,
+        alreadyReviewed: reviewedSet.has(key),
+      });
+    }
+  }
+
+  return res
+    .status(200)
+    .json(
+      ApiResponse.success(
+        eligibleItems,
+        "Eligible delivered products retrieved successfully",
+      ),
+    );
+});
+
+// GET /api/reviews/my-reviews (Customer's own reviews)
+const getMyReviews = asyncHandler(async (req, res) => {
+  const reviews = await Review.find({ userId: req.user._id })
+    .populate("productId", "name images")
+    .populate("orderId", "orderNumber")
+    .sort({ createdAt: -1 })
+    .lean();
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(reviews, "Your reviews retrieved successfully"));
+});
+
+// Rule 4: PUT /api/reviews/:reviewId (Customer updates own review)
+const updateMyReview = asyncHandler(async (req, res) => {
+  const { reviewId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(reviewId)) {
+    throw ApiError.badRequest("Invalid review ID");
+  }
+
+  const review = await Review.findById(reviewId);
+  if (!review) {
+    throw ApiError.notFound("Review not found");
+  }
+
+  if (String(review.userId) !== String(req.user._id)) {
+    throw ApiError.forbidden("You can only edit your own reviews");
+  }
+
+  const validRating = validateServerRating(req.body.rating);
+  const trimmedComment = String(req.body.comment || "").trim();
+  if (!trimmedComment) {
+    throw ApiError.badRequest("Please enter your review comment");
+  }
+
+  review.rating = validRating;
+  review.comment = trimmedComment;
+  review.status = "Pending";
+  await review.save();
+
+  return res
+    .status(200)
+    .json(
+      ApiResponse.success(
+        review,
+        "Review updated! It will be visible again after admin approval.",
+      ),
+    );
+});
+
+// Rule 4: DELETE /api/reviews/:reviewId (Customer deletes own review)
+const deleteMyReview = asyncHandler(async (req, res) => {
+  const { reviewId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(reviewId)) {
+    throw ApiError.badRequest("Invalid review ID");
+  }
+
+  const review = await Review.findById(reviewId);
+  if (!review) {
+    throw ApiError.notFound("Review not found");
+  }
+
+  if (String(review.userId) !== String(req.user._id)) {
+    throw ApiError.forbidden("You can only delete your own reviews");
+  }
+
+  await review.deleteOne();
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(null, "Review deleted successfully"));
+});
+
+export {
+  createReview,
+  getApprovedReviews,
+  getReviewStats,
+  getApprovedProductReviews,
+  getEligibleProductsForReview,
+  getMyReviews,
+  updateMyReview,
+  deleteMyReview,
+};

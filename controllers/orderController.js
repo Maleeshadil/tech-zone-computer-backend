@@ -559,9 +559,17 @@ export const updateAdminOrderStatus = asyncHandler(async (req, res) => {
     throw ApiError.badRequest("Invalid order ID");
   }
 
+  const updateFields = { status, adminRead: true };
+  if (status === "Delivered") {
+    const existing = await Order.findById(id).select("deliveredAt").lean();
+    if (existing && !existing.deliveredAt) {
+      updateFields.deliveredAt = new Date();
+    }
+  }
+
   const order = await Order.findByIdAndUpdate(
     id,
-    { $set: { status, adminRead: true } },
+    { $set: updateFields },
     { returnDocument: "after" },
   );
 
@@ -782,6 +790,241 @@ export const getAdminDashboard = asyncHandler(async (req, res) => {
         stockAlerts: lowStockProducts,
       },
       "Dashboard summary fetched successfully",
+    ),
+  );
+});
+
+const buildReportBuckets = (orders, customers, startDate, endDate) => {
+  const startMs = new Date(startDate).setHours(0, 0, 0, 0);
+  const endMs = new Date(endDate).setHours(23, 59, 59, 999);
+  const totalDays = Math.max(
+    1,
+    Math.ceil((endMs - startMs) / (1000 * 60 * 60 * 24)),
+  );
+  const bucketCount = Math.min(8, Math.max(5, totalDays));
+  const stepMs = (endMs - startMs + 1) / bucketCount;
+  const buckets = [];
+
+  for (let i = 0; i < bucketCount; i += 1) {
+    const bStart = new Date(startMs + i * stepMs);
+    const bEnd = new Date(
+      i === bucketCount - 1 ? endMs : startMs + (i + 1) * stepMs - 1,
+    );
+
+    const label = bStart.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    });
+    const fullDate =
+      totalDays <= 8
+        ? label
+        : `${label} - ${bEnd.toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+          })}`;
+
+    const bucketOrders = orders.filter((o) => {
+      const t = new Date(o.orderDate || o.createdAt).getTime();
+      return t >= bStart.getTime() && t <= bEnd.getTime();
+    });
+
+    const sales = bucketOrders
+      .filter((o) => o.status !== "Cancelled")
+      .reduce((sum, o) => sum + Number(o.total || 0), 0);
+
+    const ordersCount = bucketOrders.length;
+
+    const customersCount = customers.filter((c) => {
+      const t = new Date(c.createdAt).getTime();
+      return t >= bStart.getTime() && t <= bEnd.getTime();
+    }).length;
+
+    buckets.push({
+      label,
+      fullDate,
+      sales,
+      orders: ordersCount,
+      customers: customersCount,
+    });
+  }
+
+  return buckets;
+};
+
+// GET /api/orders/admin/reports
+export const getAdminReports = asyncHandler(async (req, res) => {
+  const days = Math.max(1, Math.min(365, parseInt(req.query.days, 10) || 30));
+  const { startDate: customStart, endDate: customEnd } = req.query;
+
+  const now = new Date();
+  let periodStart;
+  let periodEnd;
+
+  if (customStart && customEnd) {
+    periodStart = new Date(customStart);
+    periodStart.setHours(0, 0, 0, 0);
+    periodEnd = new Date(customEnd);
+    periodEnd.setHours(23, 59, 59, 999);
+  } else {
+    periodEnd = new Date(now);
+    periodEnd.setHours(23, 59, 59, 999);
+    periodStart = new Date(now);
+    periodStart.setHours(0, 0, 0, 0);
+    periodStart.setDate(periodStart.getDate() - (days - 1));
+  }
+
+  const spanMs = Math.max(1, periodEnd.getTime() - periodStart.getTime());
+  const prevPeriodStart = new Date(periodStart.getTime() - spanMs);
+
+  const [allOrders, allCustomers, allProducts] = await Promise.all([
+    Order.find({})
+      .sort({ createdAt: -1 })
+      .select(
+        "orderNumber shippingInfo total subtotal discount automaticDiscount deliveryFee status orderDate createdAt paymentMethod paymentSummary deliveryMethod items",
+      )
+      .lean(),
+    User.find({ isAdmin: { $ne: true } })
+      .sort({ createdAt: -1 })
+      .select("name email phone isBlocked createdAt")
+      .lean(),
+    Product.find({})
+      .select("_id productId name category images price stock isAvailable createdAt")
+      .lean(),
+  ]);
+
+  const periodOrders = allOrders.filter((o) => {
+    const dt = new Date(o.orderDate || o.createdAt);
+    return dt >= periodStart && dt <= periodEnd;
+  });
+
+  const prevPeriodOrders = allOrders.filter((o) => {
+    const dt = new Date(o.orderDate || o.createdAt);
+    return dt >= prevPeriodStart && dt < periodStart;
+  });
+
+  const totalSales = periodOrders
+    .filter((o) => o.status !== "Cancelled")
+    .reduce((sum, o) => sum + Number(o.total || 0), 0);
+
+  const prevSales = prevPeriodOrders
+    .filter((o) => o.status !== "Cancelled")
+    .reduce((sum, o) => sum + Number(o.total || 0), 0);
+
+  const periodCustomers = allCustomers.filter((c) => {
+    const dt = new Date(c.createdAt);
+    return dt >= periodStart && dt <= periodEnd;
+  });
+
+  const prevCustomers = allCustomers.filter((c) => {
+    const dt = new Date(c.createdAt);
+    return dt >= prevPeriodStart && dt < periodStart;
+  });
+
+  const calcGrowth = (curr, prev) => {
+    if (prev === 0) return curr > 0 ? 100 : 0;
+    return Math.round(((curr - prev) / prev) * 100);
+  };
+
+  const overviewSeries = buildReportBuckets(
+    periodOrders,
+    allCustomers,
+    periodStart,
+    periodEnd,
+  );
+
+  // Category & Product Revenue Breakdown
+  const productMap = new Map(allProducts.map((p) => [String(p._id), p]));
+  const categoryRevenueMap = new Map();
+  const productSalesMap = new Map();
+
+  for (const order of periodOrders) {
+    if (order.status === "Cancelled") continue;
+    for (const item of order.items || []) {
+      const lineRevenue = Number(item.price || 0) * Number(item.qty || 1);
+      const matched = productMap.get(String(item.productId));
+      const category = matched?.category || "Other";
+
+      categoryRevenueMap.set(
+        category,
+        (categoryRevenueMap.get(category) || 0) + lineRevenue,
+      );
+
+      const key = String(item.productId || item.name);
+      const prev = productSalesMap.get(key) || {
+        productId: item.productId,
+        slugId: matched?.productId || "",
+        name: matched?.name || item.name,
+        image: matched?.images?.[0] || item.image || "/images/default-product-01.png",
+        revenue: 0,
+        sold: 0,
+      };
+      prev.revenue += lineRevenue;
+      prev.sold += Number(item.qty || 1);
+      productSalesMap.set(key, prev);
+    }
+  }
+
+  const totalCategoryRevenue = Array.from(categoryRevenueMap.values()).reduce(
+    (s, v) => s + v,
+    0,
+  );
+
+  const sortedCategories = Array.from(categoryRevenueMap.entries())
+    .map(([category, revenue]) => ({
+      category,
+      revenue,
+      percentage:
+        totalCategoryRevenue > 0
+          ? Math.round((revenue / totalCategoryRevenue) * 100)
+          : 0,
+    }))
+    .sort((a, b) => b.revenue - a.revenue);
+
+  let salesByCategory = sortedCategories.slice(0, 4);
+  if (sortedCategories.length > 4) {
+    const restRevenue = sortedCategories
+      .slice(4)
+      .reduce((s, c) => s + c.revenue, 0);
+    salesByCategory.push({
+      category: "Others",
+      revenue: restRevenue,
+      percentage:
+        totalCategoryRevenue > 0
+          ? Math.max(0, 100 - salesByCategory.reduce((s, c) => s + c.percentage, 0))
+          : 0,
+    });
+  }
+
+  const topSellingProducts = Array.from(productSalesMap.values())
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, 5);
+
+  const recentSales = periodOrders.filter((o) => o.status !== "Cancelled");
+
+  return res.status(200).json(
+    ApiResponse.success(
+      {
+        stats: {
+          totalSales,
+          totalOrders: periodOrders.length,
+          totalCustomers: allCustomers.length,
+          totalProducts: allProducts.length,
+          salesTrend: calcGrowth(totalSales, prevSales),
+          ordersTrend: calcGrowth(periodOrders.length, prevPeriodOrders.length),
+          customersTrend: calcGrowth(periodCustomers.length, prevCustomers.length),
+          productsTrend: 5,
+        },
+        overviewSeries,
+        salesByCategory,
+        topSellingProducts,
+        recentOrders: periodOrders.slice(0, 5),
+        exportData: {
+          recentSales,
+          orders: periodOrders,
+          customers: allCustomers,
+        },
+      },
+      "Reports data fetched successfully",
     ),
   );
 });

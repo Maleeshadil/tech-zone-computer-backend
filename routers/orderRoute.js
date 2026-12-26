@@ -4,6 +4,7 @@ import {
   getMyOrders,
   getAdminOrders,
   getAdminDashboard,
+  getAdminReports,
   getAdminNotifications,
   markAllAdminNotificationsRead,
   markAdminNotificationRead,
@@ -17,6 +18,7 @@ router.post("/", createOrder);
 router.get("/my-orders", getMyOrders);
 
 router.get("/admin/dashboard", getAdminDashboard);
+router.get("/admin/reports", getAdminReports);
 router.get("/admin/notifications", getAdminNotifications);
 router.patch("/admin/notifications/read-all", markAllAdminNotificationsRead);
 router.get("/admin", getAdminOrders);
