@@ -12,6 +12,7 @@ import couponRoutes from './routers/couponRoute.js'
 import automaticDiscountRoutes from './routers/automaticDiscountRoute.js'
 import reviewRoutes from './routers/reviewRoute.js'
 import newsletterRoutes from './routers/newsletterRoute.js'
+import locationRoutes from './routers/locationRoute.js'
 import errorHandler from "./middlewares/errorHandlerMiddleware.js";
 
 dotenv.config();
@@ -32,7 +33,6 @@ app.use(express.json());
 app.use(cookieParser());
 
 // Routes
-// TODO: Add your API routes here
 app.use("/api/auth", authRouter);
 app.use("/api/admin/products", adminProductRoutes);
 app.use("/api/admin/customers", adminCustomerRoutes);
@@ -42,6 +42,7 @@ app.use("/api/coupons", couponRoutes);
 app.use("/api/automatic-discounts", automaticDiscountRoutes);
 app.use("/api/reviews", reviewRoutes);
 app.use("/api/newsletter", newsletterRoutes);
+app.use("/api/locations", locationRoutes);
 
 // Error handler (must be last)
 app.use(errorHandler);
