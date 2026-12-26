@@ -208,6 +208,14 @@ const orderConfirmationTemplate = (order, options = {}) => {
                       <td style="padding: 4px 0; color: #9ca3af; font-size: 14px;">Subtotal</td>
                       <td align="right" style="padding: 4px 0; color: #f3f4f6; font-size: 14px; white-space: nowrap;">${formatPrice(order.subtotal)}</td>
                     </tr>
+                    ${
+                      Number(order.discount || 0) > 0
+                        ? `<tr>
+                            <td style="padding: 4px 0; color: #34d399; font-size: 14px;">Discount${order.couponCode ? ` (${escapeHtml(order.couponCode)})` : ""}</td>
+                            <td align="right" style="padding: 4px 0; color: #34d399; font-size: 14px; white-space: nowrap;">- ${formatPrice(order.discount)}</td>
+                          </tr>`
+                        : ""
+                    }
                     <tr>
                       <td style="padding: 4px 0; color: #9ca3af; font-size: 14px;">Delivery (${escapeHtml(order.deliveryMethod.label)})</td>
                       <td align="right" style="padding: 4px 0; color: #f3f4f6; font-size: 14px; white-space: nowrap;">${formatPrice(order.deliveryFee)}</td>

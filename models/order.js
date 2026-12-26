@@ -82,6 +82,32 @@ const orderSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    couponCode: {
+      type: String,
+      default: "",
+      trim: true,
+      uppercase: true,
+    },
+    discount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    automaticDiscount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    appliedAutomaticDiscounts: {
+      type: [
+        {
+          id: { type: String, default: "" },
+          name: { type: String, default: "" },
+          amount: { type: Number, default: 0 },
+        },
+      ],
+      default: [],
+    },
     deliveryFee: {
       type: Number,
       required: true,

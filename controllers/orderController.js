@@ -3,10 +3,13 @@ import mongoose from "mongoose";
 import Order from "../models/order.js";
 import Product from "../models/product.js";
 import User from "../models/user.js";
+import Coupon from "../models/coupon.js";
 import ApiError from "../utils/apiError.js";
 import ApiResponse from "../utils/apiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { getNextSequence } from "../utils/sequenceHelper.js";
+import { validateAndCalculateCoupon } from "../utils/couponHelper.js";
+import { evaluateAutomaticDiscounts } from "../utils/automaticDiscountHelper.js";
 import sendEmail from "../services/emailService.js";
 import orderConfirmationTemplate from "../templates/orderConfirmationTemplate.js";
 
@@ -88,6 +91,7 @@ export const createOrder = asyncHandler(async (req, res) => {
     deliveryMethodId = "standard",
     paymentMethod = "card",
     paymentSummary = {},
+    couponCode = "",
     items = [],
   } = req.body;
 
@@ -166,8 +170,46 @@ export const createOrder = asyncHandler(async (req, res) => {
     (sum, item) => sum + item.price * item.qty,
     0,
   );
+
+  const user = await getOptionalUser(req);
+
+  // Evaluate automatic discounts on the backend
+  const autoEval = await evaluateAutomaticDiscounts({
+    items: sanitizedItems,
+    user,
+    subtotal,
+  });
+  const automaticDiscount = Number(autoEval.totalAutomaticDiscount || 0);
+  const appliedAutomaticDiscounts = (autoEval.appliedDiscounts || []).map(
+    (d) => ({
+      id: d.id,
+      name: d.name,
+      amount: d.amount,
+    }),
+  );
+
+  // Re-validate coupon on the backend before creating the order
+  let appliedCouponDoc = null;
+  let appliedCouponCode = "";
+  let discount = 0;
+
+  if (String(couponCode || "").trim()) {
+    const validated = await validateAndCalculateCoupon({
+      code: couponCode,
+      items: sanitizedItems,
+      user,
+      email,
+    });
+    appliedCouponDoc = validated.coupon;
+    appliedCouponCode = validated.coupon.code;
+    discount = validated.discountAmount;
+  }
+
   const deliveryFee = subtotal > 0 ? deliveryConfig.price : 0;
-  const total = subtotal + deliveryFee;
+  const total = Math.max(
+    0,
+    subtotal - automaticDiscount - discount + deliveryFee,
+  );
 
   const orderDate = new Date();
   const estimatedDeliveryStart = addWorkingDays(
@@ -178,8 +220,6 @@ export const createOrder = asyncHandler(async (req, res) => {
 
   const seq = await getNextSequence("order");
   const orderNumber = `TZ-${orderDate.getFullYear()}-${String(seq).padStart(6, "0")}`;
-
-  const user = await getOptionalUser(req);
 
   const order = await Order.create({
     orderNumber,
@@ -211,6 +251,10 @@ export const createOrder = asyncHandler(async (req, res) => {
     },
     items: sanitizedItems,
     subtotal,
+    couponCode: appliedCouponCode,
+    discount,
+    automaticDiscount,
+    appliedAutomaticDiscounts,
     deliveryFee,
     total,
     status: "Order Confirmed",
@@ -219,6 +263,13 @@ export const createOrder = asyncHandler(async (req, res) => {
     estimatedDeliveryEnd,
     emailSent: false,
   });
+
+  if (appliedCouponDoc) {
+    await Coupon.updateOne(
+      { _id: appliedCouponDoc._id },
+      { $inc: { usedCount: 1 } },
+    );
+  }
 
   try {
     await sendEmail({
