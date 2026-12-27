@@ -15,7 +15,8 @@ import newsletterRoutes from './routers/newsletterRoute.js'
 import locationRoutes from './routers/locationRoute.js'
 import settingsRoutes from './routers/settingsRoute.js'
 import errorHandler from "./middlewares/errorHandlerMiddleware.js";
-
+import authMiddleware from "./middlewares/authMiddleware.js";
+import { adminOnly } from "./middlewares/adminMiddleware.js";
 dotenv.config();
 
 const app = express();
@@ -35,8 +36,8 @@ app.use(cookieParser());
 
 // Routes
 app.use("/api/auth", authRouter);
-app.use("/api/admin/products", adminProductRoutes);
-app.use("/api/admin/customers", adminCustomerRoutes);
+app.use("/api/admin/products",authMiddleware,adminOnly, adminProductRoutes);
+app.use("/api/admin/customers", authMiddleware, adminOnly, adminCustomerRoutes);
 app.use("/api/products", customerProductRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/coupons", couponRoutes);

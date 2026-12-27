@@ -1,5 +1,6 @@
 import express from "express";
 import authMiddleware from "../middlewares/authMiddleware.js";
+import { adminOnly } from "../middlewares/adminMiddleware.js";
 import {
   createReview,
   getApprovedReviews,
@@ -30,9 +31,19 @@ router.put("/:reviewId", authMiddleware, updateMyReview);
 router.delete("/:reviewId", authMiddleware, deleteMyReview);
 
 // Admin routes
-router.get("/admin", getAdminReviews);
-router.patch("/admin/:reviewId/status", updateAdminReviewStatus);
-router.patch("/admin/:reviewId/reply", replyToAdminReview);
-router.delete("/admin/:reviewId", deleteAdminReview);
+router.get("/admin", authMiddleware, adminOnly, getAdminReviews);
+router.patch(
+  "/admin/:reviewId/status",
+  authMiddleware,
+  adminOnly,
+  updateAdminReviewStatus,
+);
+router.patch(
+  "/admin/:reviewId/reply",
+  authMiddleware,
+  adminOnly,
+  replyToAdminReview,
+);
+router.delete("/admin/:reviewId", authMiddleware, adminOnly, deleteAdminReview);
 
 export default router;
