@@ -45,6 +45,17 @@ const reviewSchema = new mongoose.Schema(
       enum: ["Pending", "Approved", "Rejected"],
       default: "Pending",
     },
+
+    adminReply: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    repliedAt: {
+      type: Date,
+      default: null,
+    },
   },
   { timestamps: true },
 );

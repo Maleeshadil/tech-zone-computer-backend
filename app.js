@@ -13,6 +13,7 @@ import automaticDiscountRoutes from './routers/automaticDiscountRoute.js'
 import reviewRoutes from './routers/reviewRoute.js'
 import newsletterRoutes from './routers/newsletterRoute.js'
 import locationRoutes from './routers/locationRoute.js'
+import settingsRoutes from './routers/settingsRoute.js'
 import errorHandler from "./middlewares/errorHandlerMiddleware.js";
 
 dotenv.config();
@@ -43,6 +44,7 @@ app.use("/api/automatic-discounts", automaticDiscountRoutes);
 app.use("/api/reviews", reviewRoutes);
 app.use("/api/newsletter", newsletterRoutes);
 app.use("/api/locations", locationRoutes);
+app.use("/api/settings", settingsRoutes);
 
 // Error handler (must be last)
 app.use(errorHandler);

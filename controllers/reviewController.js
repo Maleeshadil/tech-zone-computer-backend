@@ -410,6 +410,181 @@ const deleteMyReview = asyncHandler(async (req, res) => {
     .json(ApiResponse.success(null, "Review deleted successfully"));
 });
 
+// ADMIN: GET /api/reviews/admin
+const getAdminReviews = asyncHandler(async (req, res) => {
+  const {
+    page = 1,
+    limit = 5,
+    search = "",
+    reviewType = "all",
+    rating = "all",
+    status = "all",
+    fromDate = "",
+    toDate = "",
+  } = req.query;
+
+  const allReviews = await Review.find({})
+    .populate("userId", "firstName lastName email image")
+    .populate("productId", "name images productId")
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const total = allReviews.length;
+  const positiveCount = allReviews.filter((r) => Number(r.rating) >= 4).length;
+  const negativeCount = allReviews.filter((r) => Number(r.rating) < 4).length;
+  const respondedCount = allReviews.filter(
+    (r) => String(r.adminReply || "").trim().length > 0,
+  ).length;
+
+  const stats = {
+    total,
+    positivePct: total > 0 ? Math.round((positiveCount / total) * 100) : 0,
+    negativePct: total > 0 ? Math.round((negativeCount / total) * 100) : 0,
+    respondedPct: total > 0 ? Math.round((respondedCount / total) * 100) : 0,
+    productCount: allReviews.filter((r) => r.reviewType === "product").length,
+    storeCount: allReviews.filter((r) => r.reviewType === "store").length,
+    approvedCount: allReviews.filter((r) => r.status === "Approved").length,
+    pendingCount: allReviews.filter((r) => r.status === "Pending").length,
+    rejectedCount: allReviews.filter((r) => r.status === "Rejected").length,
+    ratingBreakdown: [5, 4, 3, 2, 1].map((star) => {
+      const count = allReviews.filter((r) => Number(r.rating) === star).length;
+      return {
+        rating: star,
+        count,
+        percentage: total > 0 ? Math.round((count / total) * 100) : 0,
+      };
+    }),
+  };
+
+  const q = String(search || "").trim().toLowerCase();
+  const fromMs = fromDate ? new Date(fromDate).setHours(0, 0, 0, 0) : null;
+  const toMs = toDate ? new Date(toDate).setHours(23, 59, 59, 999) : null;
+
+  const filtered = allReviews.filter((r) => {
+    if (reviewType !== "all" && r.reviewType !== reviewType) return false;
+    if (rating !== "all" && Number(r.rating) !== Number(rating)) return false;
+    if (status !== "all" && r.status !== status) return false;
+
+    if (fromMs !== null || toMs !== null) {
+      const t = new Date(r.createdAt).getTime();
+      if (fromMs !== null && t < fromMs) return false;
+      if (toMs !== null && t > toMs) return false;
+    }
+
+    if (!q) return true;
+    const customerName =
+      `${r.userId?.firstName || ""} ${r.userId?.lastName || ""}`.toLowerCase();
+    const customerEmail = (r.userId?.email || "").toLowerCase();
+    const productName = (r.productId?.name || "").toLowerCase();
+    const commentText = (r.comment || "").toLowerCase();
+    return (
+      customerName.includes(q) ||
+      customerEmail.includes(q) ||
+      productName.includes(q) ||
+      commentText.includes(q)
+    );
+  });
+
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.max(1, Math.min(50, parseInt(limit, 10) || 5));
+  const filteredTotal = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(filteredTotal / limitNum));
+  const safePage = Math.min(pageNum, totalPages);
+  const start = (safePage - 1) * limitNum;
+  const paginated = filtered.slice(start, start + limitNum);
+
+  return res.status(200).json({
+    success: true,
+    message: "Admin reviews retrieved successfully",
+    data: paginated,
+    stats,
+    pagination: {
+      page: safePage,
+      limit: limitNum,
+      total: filteredTotal,
+      totalPages,
+      hasNextPage: safePage < totalPages,
+      hasPrevPage: safePage > 1,
+    },
+  });
+});
+
+// ADMIN: PATCH /api/reviews/admin/:reviewId/status
+const updateAdminReviewStatus = asyncHandler(async (req, res) => {
+  const { reviewId } = req.params;
+  const { status } = req.body;
+
+  if (!mongoose.Types.ObjectId.isValid(reviewId)) {
+    throw ApiError.badRequest("Invalid review ID");
+  }
+  if (!["Pending", "Approved", "Rejected"].includes(status)) {
+    throw ApiError.badRequest("Invalid review status");
+  }
+
+  const review = await Review.findByIdAndUpdate(
+    reviewId,
+    { $set: { status } },
+    { returnDocument: "after" },
+  )
+    .populate("userId", "firstName lastName email image")
+    .populate("productId", "name images productId");
+
+  if (!review) {
+    throw ApiError.notFound("Review not found");
+  }
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(review, `Review marked as ${status}`));
+});
+
+// ADMIN: PATCH /api/reviews/admin/:reviewId/reply
+const replyToAdminReview = asyncHandler(async (req, res) => {
+  const { reviewId } = req.params;
+  const { adminReply } = req.body;
+
+  if (!mongoose.Types.ObjectId.isValid(reviewId)) {
+    throw ApiError.badRequest("Invalid review ID");
+  }
+  const trimmed = String(adminReply || "").trim();
+  if (!trimmed) {
+    throw ApiError.badRequest("Reply message cannot be empty");
+  }
+
+  const review = await Review.findByIdAndUpdate(
+    reviewId,
+    { $set: { adminReply: trimmed, repliedAt: new Date() } },
+    { returnDocument: "after" },
+  )
+    .populate("userId", "firstName lastName email image")
+    .populate("productId", "name images productId");
+
+  if (!review) {
+    throw ApiError.notFound("Review not found");
+  }
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(review, "Reply saved successfully"));
+});
+
+// ADMIN: DELETE /api/reviews/admin/:reviewId
+const deleteAdminReview = asyncHandler(async (req, res) => {
+  const { reviewId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(reviewId)) {
+    throw ApiError.badRequest("Invalid review ID");
+  }
+
+  const review = await Review.findByIdAndDelete(reviewId);
+  if (!review) {
+    throw ApiError.notFound("Review not found");
+  }
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(null, "Review deleted successfully"));
+});
+
 export {
   createReview,
   getApprovedReviews,
@@ -419,4 +594,8 @@ export {
   getMyReviews,
   updateMyReview,
   deleteMyReview,
+  getAdminReviews,
+  updateAdminReviewStatus,
+  replyToAdminReview,
+  deleteAdminReview,
 };

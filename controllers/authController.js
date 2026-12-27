@@ -7,6 +7,7 @@ import {
 } from "../utils/generateToken.js";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import bcrypt from "bcrypt";
 import ApiError from "../utils/apiError.js";
 import ApiResponse from "../utils/apiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
@@ -73,6 +74,8 @@ export const login = asyncHandler(async (req, res) => {
       accessToken,
       user: {
         name: user.firstName,
+        firstName: user.firstName,
+        lastName: user.lastName,
         email: user.email,
         isAdmin: user.isAdmin,
         image: user.image,
@@ -121,15 +124,17 @@ export const updateUserData = asyncHandler(async (req, res) => {
   }
 
   const { firstName, lastName, image } = req.body;
+  const updateFields = {};
+  if (firstName !== undefined) updateFields.firstName = String(firstName).trim();
+  if (lastName !== undefined) updateFields.lastName = String(lastName).trim();
+  if (image !== undefined && image !== null && String(image).trim() !== "") {
+    updateFields.image = String(image).trim();
+  }
 
   const updatedUser = await User.findOneAndUpdate(
     { email: req.user.email },
-    {
-      firstName,
-      lastName,
-      image,
-    },
-    { new: true },
+    { $set: updateFields },
+    { returnDocument: "after" },
   );
 
   if (!updatedUser) {
@@ -152,6 +157,8 @@ export const updateUserData = asyncHandler(async (req, res) => {
       accessToken: newAccessToken,
       user: {
         name: updatedUser.firstName,
+        firstName: updatedUser.firstName,
+        lastName: updatedUser.lastName,
         email: updatedUser.email,
         isAdmin: updatedUser.isAdmin,
         image: updatedUser.image,
@@ -162,21 +169,42 @@ export const updateUserData = asyncHandler(async (req, res) => {
 });
 
 export const changePassword = asyncHandler(async (req, res) => {
-  const { password } = req.body;
   if (!req.user) {
     throw ApiError.unauthorized("User not authenticated");
-  } else {
-    await User.findOneAndUpdate(
-      {
-        email: req.user.email,
-      },
-      {
-        password: password,
-      },
-    );
-
-    res.ApiResponse.success(null, "Password updated successfully");
   }
+
+  const { currentPassword, newPassword, confirmPassword, password } = req.body;
+  const targetPassword = newPassword || password;
+
+  if (!targetPassword || String(targetPassword).length < 6) {
+    throw ApiError.badRequest("New password must be at least 6 characters");
+  }
+
+  if (confirmPassword !== undefined && targetPassword !== confirmPassword) {
+    throw ApiError.badRequest("New password and confirm password do not match");
+  }
+
+  const user = await User.findById(req.user._id);
+  if (!user) {
+    throw ApiError.notFound("User not found");
+  }
+
+  if (user.password && user.password !== "google-oauth") {
+    if (!currentPassword) {
+      throw ApiError.badRequest("Current password is required");
+    }
+    const isMatch = await bcrypt.compare(currentPassword, user.password);
+    if (!isMatch) {
+      throw ApiError.badRequest("Current password is incorrect");
+    }
+  }
+
+  user.password = targetPassword;
+  await user.save();
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(null, "Password updated successfully"));
 });
 
 export const refresh = asyncHandler(async (req, res) => {
@@ -267,6 +295,8 @@ export const refresh = asyncHandler(async (req, res) => {
       accessToken,
       user: {
         name: user.firstName,
+        firstName: user.firstName,
+        lastName: user.lastName,
         email: user.email,
         isAdmin: user.isAdmin,
         image: user.image,

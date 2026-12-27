@@ -9,6 +9,10 @@ import {
   getMyReviews,
   updateMyReview,
   deleteMyReview,
+  getAdminReviews,
+  updateAdminReviewStatus,
+  replyToAdminReview,
+  deleteAdminReview,
 } from "../controllers/reviewController.js";
 
 const router = express.Router();
@@ -24,5 +28,11 @@ router.get("/eligible-products", authMiddleware, getEligibleProductsForReview);
 router.post("/", authMiddleware, createReview);
 router.put("/:reviewId", authMiddleware, updateMyReview);
 router.delete("/:reviewId", authMiddleware, deleteMyReview);
+
+// Admin routes
+router.get("/admin", getAdminReviews);
+router.patch("/admin/:reviewId/status", updateAdminReviewStatus);
+router.patch("/admin/:reviewId/reply", replyToAdminReview);
+router.delete("/admin/:reviewId", deleteAdminReview);
 
 export default router;

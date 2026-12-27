@@ -4,6 +4,7 @@ import Order from "../models/order.js";
 import Product from "../models/product.js";
 import User from "../models/user.js";
 import Coupon from "../models/coupon.js";
+import StoreSettings from "../models/storeSettings.js";
 import ApiError from "../utils/apiError.js";
 import ApiResponse from "../utils/apiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
@@ -163,8 +164,44 @@ export const createOrder = asyncHandler(async (req, res) => {
     };
   });
 
-  const deliveryConfig =
+  const storeSettings = await StoreSettings.findOne({ key: "default" }).lean();
+  const shippingCfg = storeSettings?.shipping || {};
+  const paymentCfg = storeSettings?.payment || {};
+
+  if (deliveryMethodId === "standard" && shippingCfg.standardEnabled === false) {
+    throw ApiError.badRequest("Standard Delivery is currently unavailable");
+  }
+  if (deliveryMethodId === "express" && shippingCfg.expressEnabled === false) {
+    throw ApiError.badRequest("Express Delivery is currently unavailable");
+  }
+
+  const paymentEnabledMap = {
+    card: paymentCfg.cardEnabled !== false,
+    ezcash: paymentCfg.ezcashEnabled !== false,
+    bank: paymentCfg.bankTransferEnabled !== false,
+    cod: paymentCfg.codEnabled !== false,
+  };
+  if (!paymentEnabledMap[paymentMethod]) {
+    throw ApiError.badRequest("Selected payment method is currently unavailable");
+  }
+
+  const baseDelivery =
     DELIVERY_CONFIG[deliveryMethodId] || DELIVERY_CONFIG.standard;
+  const deliveryConfig = {
+    ...baseDelivery,
+    label:
+      baseDelivery.id === "express"
+        ? shippingCfg.expressLabel || baseDelivery.label
+        : shippingCfg.standardLabel || baseDelivery.label,
+    eta:
+      baseDelivery.id === "express"
+        ? shippingCfg.expressEta || baseDelivery.eta
+        : shippingCfg.standardEta || baseDelivery.eta,
+    price:
+      baseDelivery.id === "express"
+        ? Number(shippingCfg.expressFee ?? baseDelivery.price)
+        : Number(shippingCfg.standardFee ?? baseDelivery.price),
+  };
 
   const subtotal = sanitizedItems.reduce(
     (sum, item) => sum + item.price * item.qty,
@@ -205,7 +242,13 @@ export const createOrder = asyncHandler(async (req, res) => {
     discount = validated.discountAmount;
   }
 
-  const deliveryFee = subtotal > 0 ? deliveryConfig.price : 0;
+  const isFreeStandardShipping =
+    deliveryConfig.id === "standard" &&
+    Boolean(shippingCfg.freeShippingEnabled) &&
+    subtotal >= Number(shippingCfg.freeShippingThreshold || 0);
+
+  const deliveryFee =
+    subtotal > 0 ? (isFreeStandardShipping ? 0 : deliveryConfig.price) : 0;
   const total = Math.max(
     0,
     subtotal - automaticDiscount - discount + deliveryFee,
@@ -284,7 +327,11 @@ export const createOrder = asyncHandler(async (req, res) => {
   }
 
   const systemEmail = String(
-    process.env.SYSTEM_EMAIL || process.env.MAIL_FROM || process.env.MAIL_USER || "",
+    storeSettings?.notifications?.adminAlertEmail ||
+      process.env.SYSTEM_EMAIL ||
+      process.env.MAIL_FROM ||
+      process.env.MAIL_USER ||
+      "",
   ).trim();
 
   if (systemEmail) {
