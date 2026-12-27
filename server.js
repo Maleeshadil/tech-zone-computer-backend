@@ -4,6 +4,6 @@ import { startReviewRequestScheduler } from "./services/reviewRequestScheduler.j
 const PORT = process.env.PORT || 8000;
 
 app.listen(PORT, () => {
-  console.log(`Server is running on port http://localhost:${PORT}`);
+  console.log(`Server is running on port ${PORT}`);
   startReviewRequestScheduler();
 });
