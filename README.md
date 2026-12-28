@@ -38,6 +38,8 @@ RESTful backend server for **Tech Zone Computer Solutions**, built with **Node.j
   - Centralized store configuration (General, Contact, Shipping, Payment, Orders, Notifications) exposed via public and admin endpoints.
 - **Admin Dashboard, Customers & Reports (`/api/admin/customers`, `/api/orders/admin/dashboard`, `/api/orders/admin/reports`)**
   - Aggregated KPI metrics, sales/orders/customer time-series analytics, category breakdowns, and customer management.
+- **Real-Time Updates via SSE (`/api/events`)**
+  - Lightweight Server-Sent Events broadcaster (`utils/realtimeEvents.js`) that pushes `products:updated`, `settings:updated`, and `reviews:updated` events to connected clients in real time whenever an Admin updates products, settings, or review statuses.
 
 ---
 
@@ -53,7 +55,7 @@ backend/
 ├── scripts/         # Seed scripts (seedAdmin.js, seedLocations.js)
 ├── services/        # emailService.js & reviewRequestScheduler.js
 ├── templates/       # HTML email templates (orderConfirmation, resetPassword, reviewRequest)
-├── utils/           # apiError, apiResponse, asyncHandler, couponHelper, automaticDiscountHelper, generateToken, sequenceHelper
+├── utils/           # apiError, apiResponse, asyncHandler, couponHelper, automaticDiscountHelper, generateToken, sequenceHelper, realtimeEvents
 ├── app.js           # Express app & route mounting
 └── server.js        # HTTP server & background scheduler startup
 ```
