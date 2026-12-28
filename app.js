@@ -17,6 +17,7 @@ import settingsRoutes from './routers/settingsRoute.js'
 import errorHandler from "./middlewares/errorHandlerMiddleware.js";
 import authMiddleware from "./middlewares/authMiddleware.js";
 import { adminOnly } from "./middlewares/adminMiddleware.js";
+import { sseHandler } from "./utils/realtimeEvents.js";
 dotenv.config();
 
 const app = express();
@@ -35,6 +36,7 @@ app.use(express.json());
 app.use(cookieParser());
 
 // Routes
+app.get("/api/events", sseHandler);
 app.use("/api/auth", authRouter);
 app.use("/api/admin/products",authMiddleware,adminOnly, adminProductRoutes);
 app.use("/api/admin/customers", authMiddleware, adminOnly, adminCustomerRoutes);

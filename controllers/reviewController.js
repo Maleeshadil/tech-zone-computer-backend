@@ -4,6 +4,7 @@ import Order from "../models/order.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import ApiError from "../utils/apiError.js";
 import ApiResponse from "../utils/apiResponse.js";
+import { broadcastRealtimeEvent } from "../utils/realtimeEvents.js";
 
 // Rule 7: Validate rating strictly on the server (integer 1..5)
 const validateServerRating = (rawRating) => {
@@ -533,6 +534,11 @@ const updateAdminReviewStatus = asyncHandler(async (req, res) => {
     throw ApiError.notFound("Review not found");
   }
 
+  broadcastRealtimeEvent("reviews:updated", {
+    reviewType: review.reviewType,
+    productId: review.productId ? String(review.productId) : null,
+  });
+
   return res
     .status(200)
     .json(ApiResponse.success(review, `Review marked as ${status}`));
@@ -563,6 +569,11 @@ const replyToAdminReview = asyncHandler(async (req, res) => {
     throw ApiError.notFound("Review not found");
   }
 
+  broadcastRealtimeEvent("reviews:updated", {
+    reviewType: review.reviewType,
+    productId: review.productId ? String(review.productId) : null,
+  });
+
   return res
     .status(200)
     .json(ApiResponse.success(review, "Reply saved successfully"));
@@ -579,6 +590,11 @@ const deleteAdminReview = asyncHandler(async (req, res) => {
   if (!review) {
     throw ApiError.notFound("Review not found");
   }
+
+  broadcastRealtimeEvent("reviews:updated", {
+    reviewType: review.reviewType,
+    productId: review.productId ? String(review.productId) : null,
+  });
 
   return res
     .status(200)

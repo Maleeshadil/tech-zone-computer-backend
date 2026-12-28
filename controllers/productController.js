@@ -2,6 +2,7 @@ import Product from "../models/product.js";
 import ApiError from "../utils/apiError.js";
 import ApiResponse from "../utils/apiResponse.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { broadcastRealtimeEvent } from "../utils/realtimeEvents.js";
 import { isAdmin } from "./authController.js";
 import { getNextSequence } from "../utils/sequenceHelper.js";
 import slugify from "slugify";
@@ -70,6 +71,11 @@ export const createProduct = asyncHandler(async (req, res) => {
   });
 
   await product.save();
+  broadcastRealtimeEvent("products:updated", {
+    action: "created",
+    productId: product.productId,
+    id: String(product._id),
+  });
 
   res
     .status(201)
@@ -222,6 +228,12 @@ export const updateProduct = asyncHandler(async (req, res) => {
     throw ApiError.notFound("Product not found. Unable to update.");
   }
 
+  broadcastRealtimeEvent("products:updated", {
+    action: "updated",
+    productId: updatedProduct.productId,
+    id: String(updatedProduct._id),
+  });
+
   res
     .status(200)
     .json(ApiResponse.success(updatedProduct, "Product updated successfully."));
@@ -242,6 +254,11 @@ export const deleteProduct = asyncHandler(async (req, res) => {
   }
 
   await Product.findOneAndDelete({ productId });
+  broadcastRealtimeEvent("products:updated", {
+    action: "deleted",
+    productId,
+    id: String(product._id),
+  });
 
   res
     .status(200)

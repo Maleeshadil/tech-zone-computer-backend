@@ -1,6 +1,7 @@
 import StoreSettings from "../models/storeSettings.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import ApiResponse from "../utils/apiResponse.js";
+import { broadcastRealtimeEvent } from "../utils/realtimeEvents.js";
 
 const getOrCreateSettings = async () => {
   let settings = await StoreSettings.findOne({ key: "default" });
@@ -77,6 +78,7 @@ export const updateAdminSettings = asyncHandler(async (req, res) => {
   }
 
   await settings.save();
+  broadcastRealtimeEvent("settings:updated");
 
   return res
     .status(200)
@@ -87,6 +89,7 @@ export const updateAdminSettings = asyncHandler(async (req, res) => {
 export const resetAdminSettings = asyncHandler(async (req, res) => {
   await StoreSettings.deleteOne({ key: "default" });
   const fresh = await StoreSettings.create({ key: "default" });
+  broadcastRealtimeEvent("settings:updated");
   return res
     .status(200)
     .json(ApiResponse.success(fresh, "Settings reset to defaults"));
